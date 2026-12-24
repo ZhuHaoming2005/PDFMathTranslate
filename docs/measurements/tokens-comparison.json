@@ -1,0 +1,95 @@
+{
+  "encoding": "o200k_base",
+  "scope": "message content only, excluding chat wrappers. MockTransport for concurrency, loopback for styles.pdf with one missing tag, cache disabled for styles.pdf. Pixels rendered at 144 dpi.",
+  "before": {
+    "wheel_sha256": "6b4bc295e5c68466b31a663b7787a8f6ae52d867a271ddbb20674e2131989e14",
+    "concurrent": {
+      "submitted": 8,
+      "rejected": 0,
+      "successful": 8,
+      "same_text_and_markers": true,
+      "requests": 8,
+      "cache_hits": 0,
+      "input": 200,
+      "output": 160,
+      "total": 360
+    },
+    "damaged_writer": {
+      "submitted": 8,
+      "rejected": 1,
+      "successful": 7,
+      "same_text_and_markers": true,
+      "requests": 8,
+      "cache_hits": 0,
+      "input": 200,
+      "output": 152,
+      "total": 352
+    },
+    "one_missing_tag": {
+      "requests": 8,
+      "batch": 2,
+      "fallback": 6,
+      "cache_hits": 0,
+      "input": 2720,
+      "batch_input": 1252,
+      "fallback_input": 1468,
+      "template_and_context": 2188,
+      "source_text": 352,
+      "batch_rows": 7,
+      "output": 462,
+      "total": 3182,
+      "styles": 5,
+      "translated": 7,
+      "failed": 0,
+      "warnings": [],
+      "text_sha256": "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+      "pixel_sha256": "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d"
+    }
+  },
+  "after": {
+    "wheel_sha256": "0ee093df89ea0456ec9a2ffbf74da2ff5319d69d97c1c57715dc89f55876539e",
+    "concurrent": {
+      "submitted": 8,
+      "rejected": 0,
+      "successful": 8,
+      "same_text_and_markers": true,
+      "requests": 1,
+      "cache_hits": 7,
+      "input": 25,
+      "output": 20,
+      "total": 45
+    },
+    "damaged_writer": {
+      "submitted": 8,
+      "rejected": 1,
+      "successful": 7,
+      "same_text_and_markers": true,
+      "requests": 2,
+      "cache_hits": 6,
+      "input": 50,
+      "output": 32,
+      "total": 82
+    },
+    "one_missing_tag": {
+      "requests": 3,
+      "batch": 2,
+      "fallback": 1,
+      "cache_hits": 0,
+      "input": 1504,
+      "batch_input": 1252,
+      "fallback_input": 252,
+      "template_and_context": 1098,
+      "source_text": 226,
+      "batch_rows": 7,
+      "output": 318,
+      "total": 1822,
+      "styles": 5,
+      "translated": 7,
+      "failed": 0,
+      "warnings": [],
+      "text_sha256": "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+      "pixel_sha256": "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d"
+    }
+  },
+  "same_text_and_pixels": true
+}

@@ -1,0 +1,97 @@
+{
+  "startup": 2.25,
+  "idle_rss": 482738176,
+  "jobs": [
+    {
+      "file": "chen12a.pdf",
+      "elapsed": 16.163,
+      "peak_rss": 1354555392,
+      "idle_rss": 1169006592,
+      "peak_temp": 86566592,
+      "pages": 4,
+      "mock_calls": 41
+    },
+    {
+      "file": "desmedt12a.pdf",
+      "elapsed": 14.123,
+      "peak_rss": 1434828800,
+      "idle_rss": 1193566208,
+      "peak_temp": 31055877,
+      "pages": 5,
+      "mock_calls": 42
+    },
+    {
+      "file": "fortin12a.pdf",
+      "elapsed": 16.97,
+      "peak_rss": 1497554944,
+      "idle_rss": 1276436480,
+      "peak_temp": 33220866,
+      "pages": 5,
+      "mock_calls": 43
+    },
+    {
+      "file": "gould12a.pdf",
+      "elapsed": 16.617,
+      "peak_rss": 1568329728,
+      "idle_rss": 1341820928,
+      "peak_temp": 31926891,
+      "pages": 5,
+      "mock_calls": 48
+    },
+    {
+      "file": "lee12b.pdf",
+      "elapsed": 15.041,
+      "peak_rss": 1598058496,
+      "idle_rss": 1347743744,
+      "peak_temp": 33253266,
+      "pages": 5,
+      "mock_calls": 55
+    },
+    {
+      "file": "nickisch12a.pdf",
+      "elapsed": 15.185,
+      "peak_rss": 1592877056,
+      "idle_rss": 1350189056,
+      "peak_temp": 32307497,
+      "pages": 5,
+      "mock_calls": 60
+    },
+    {
+      "file": "pedregosa11a.pdf",
+      "elapsed": 17.473,
+      "peak_rss": 1658671104,
+      "idle_rss": 1399988224,
+      "peak_temp": 31989346,
+      "pages": 6,
+      "mock_calls": 60
+    },
+    {
+      "file": "rieck12a.pdf",
+      "elapsed": 15.52,
+      "peak_rss": 1691648000,
+      "idle_rss": 1461145600,
+      "peak_temp": 34475628,
+      "pages": 5,
+      "mock_calls": 55
+    },
+    {
+      "file": "verstraeten12a.pdf",
+      "elapsed": 15.834,
+      "peak_rss": 1735155712,
+      "idle_rss": 1470144512,
+      "peak_temp": 31345799,
+      "pages": 4,
+      "mock_calls": 41
+    },
+    {
+      "file": "zeng12a.pdf",
+      "elapsed": 14.469,
+      "peak_rss": 1745457152,
+      "idle_rss": 1472167936,
+      "peak_temp": 30698866,
+      "pages": 4,
+      "mock_calls": 44
+    }
+  ],
+  "model_loads": 1
+}

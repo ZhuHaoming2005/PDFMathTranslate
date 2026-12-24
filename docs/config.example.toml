@@ -1,0 +1,32 @@
+schema_version = 1
+
+[app]
+host = "127.0.0.1"
+port = 7860
+max_workers = 1
+workspace_retention_days = 7
+cache_target_bytes = 536870912
+
+[defaults]
+lang_in = "en"
+lang_out = "zh-CN"
+profile = "deepseek-main"
+term_profile = "qwen-mini"
+
+[profiles.deepseek-main]
+provider = "openai_compatible"
+preset = "deepseek"
+model = "deepseek-flash"
+api_key_env = "DEEPSEEK_API_KEY"
+qps = 8
+concurrency = 16
+timeout_sec = 60.0
+options = { json_mode = true, compact_json = false, thinking_mode = "disabled" }
+
+[profiles.qwen-mini]
+provider = "openai_compatible"
+preset = "dashscope"
+model = "qwen-turbo"
+api_key_env = "DASHSCOPE_API_KEY"
+qps = 20
+concurrency = 32

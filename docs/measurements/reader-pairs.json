@@ -1,0 +1,331 @@
+{
+  "pages": 40,
+  "source_bytes": 59072114,
+  "translated_bytes": 59355000,
+  "bundles": {
+    "previous": {
+      "file": "Reader-B91hIGD4.js",
+      "sha256": "c6f82602147d2b9d3fb891eaf3cd762c4f351bf780a58ea5c46fd9367e22587a"
+    },
+    "current": {
+      "file": "Reader-CjMjKPOg.js",
+      "sha256": "b4cf13624786561729e07f6bfa95d57b753384834a0a05a9f1dccfb7626d90f5"
+    }
+  },
+  "chromium": "156.0.8078.79",
+  "pairs": 6,
+  "runs": [
+    {
+      "pair": 1,
+      "profile": "loopback",
+      "bundle": "previous",
+      "first_two_panes_ms": 1704,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 1,
+      "profile": "loopback",
+      "bundle": "current",
+      "first_two_panes_ms": 1268,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 1,
+      "profile": "20mbps_40ms",
+      "bundle": "previous",
+      "first_two_panes_ms": 8978,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 1,
+      "profile": "20mbps_40ms",
+      "bundle": "current",
+      "first_two_panes_ms": 5795,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 2,
+      "profile": "20mbps_40ms",
+      "bundle": "current",
+      "first_two_panes_ms": 5207,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 2,
+      "profile": "20mbps_40ms",
+      "bundle": "previous",
+      "first_two_panes_ms": 9260,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 2,
+      "profile": "loopback",
+      "bundle": "current",
+      "first_two_panes_ms": 2141,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 2,
+      "profile": "loopback",
+      "bundle": "previous",
+      "first_two_panes_ms": 1815,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 3,
+      "profile": "loopback",
+      "bundle": "previous",
+      "first_two_panes_ms": 1564,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 3,
+      "profile": "loopback",
+      "bundle": "current",
+      "first_two_panes_ms": 1502,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 3,
+      "profile": "20mbps_40ms",
+      "bundle": "previous",
+      "first_two_panes_ms": 9325,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 3,
+      "profile": "20mbps_40ms",
+      "bundle": "current",
+      "first_two_panes_ms": 5358,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 4,
+      "profile": "20mbps_40ms",
+      "bundle": "current",
+      "first_two_panes_ms": 5826,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 4,
+      "profile": "20mbps_40ms",
+      "bundle": "previous",
+      "first_two_panes_ms": 9636,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 4,
+      "profile": "loopback",
+      "bundle": "current",
+      "first_two_panes_ms": 1407,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 4,
+      "profile": "loopback",
+      "bundle": "previous",
+      "first_two_panes_ms": 1607,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 5,
+      "profile": "loopback",
+      "bundle": "previous",
+      "first_two_panes_ms": 1631,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 5,
+      "profile": "loopback",
+      "bundle": "current",
+      "first_two_panes_ms": 1599,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 5,
+      "profile": "20mbps_40ms",
+      "bundle": "previous",
+      "first_two_panes_ms": 9110,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 5,
+      "profile": "20mbps_40ms",
+      "bundle": "current",
+      "first_two_panes_ms": 5333,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 6,
+      "profile": "20mbps_40ms",
+      "bundle": "current",
+      "first_two_panes_ms": 5440,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 6,
+      "profile": "20mbps_40ms",
+      "bundle": "previous",
+      "first_two_panes_ms": 8892,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    },
+    {
+      "pair": 6,
+      "profile": "loopback",
+      "bundle": "current",
+      "first_two_panes_ms": 1763,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "first_range_responses": 94,
+      "first_full_responses": 0
+    },
+    {
+      "pair": 6,
+      "profile": "loopback",
+      "bundle": "previous",
+      "first_two_panes_ms": 1433,
+      "first_pdf_bytes": 16190954,
+      "first_body_bytes": 16639312,
+      "first_range_responses": 88,
+      "first_full_responses": 2
+    }
+  ],
+  "settings": {
+    "viewport": [
+      1420,
+      960
+    ],
+    "cache": false,
+    "separate_browser_process_per_trial": true,
+    "latency_ms": {
+      "loopback": null,
+      "20mbps_40ms": 40
+    },
+    "download_bytes_per_second": {
+      "loopback": null,
+      "20mbps_40ms": 2500000
+    },
+    "upload_bytes_per_second": {
+      "loopback": null,
+      "20mbps_40ms": 2500000
+    }
+  },
+  "summary": {
+    "loopback": {
+      "previous": {
+        "median": {
+          "first_two_panes_ms": 1619.0,
+          "first_pdf_bytes": 16190954.0,
+          "first_body_bytes": 16639312.0,
+          "first_range_responses": 88.0,
+          "first_full_responses": 2.0
+        },
+        "min_ms": 1433,
+        "max_ms": 1815
+      },
+      "current": {
+        "median": {
+          "first_two_panes_ms": 1550.5,
+          "first_pdf_bytes": 5967338.0,
+          "first_body_bytes": 6417892.0,
+          "first_range_responses": 94.0,
+          "first_full_responses": 0.0
+        },
+        "min_ms": 1268,
+        "max_ms": 2141
+      },
+      "pairs_with_shorter_current_time": 4
+    },
+    "20mbps_40ms": {
+      "previous": {
+        "median": {
+          "first_two_panes_ms": 9185.0,
+          "first_pdf_bytes": 16190954.0,
+          "first_body_bytes": 16639312.0,
+          "first_range_responses": 88.0,
+          "first_full_responses": 2.0
+        },
+        "min_ms": 8892,
+        "max_ms": 9636
+      },
+      "current": {
+        "median": {
+          "first_two_panes_ms": 5399.0,
+          "first_pdf_bytes": 5967338.0,
+          "first_body_bytes": 6417892.0,
+          "first_range_responses": 94.0,
+          "first_full_responses": 0.0
+        },
+        "min_ms": 5207,
+        "max_ms": 5826
+      },
+      "pairs_with_shorter_current_time": 6
+    }
+  }
+}

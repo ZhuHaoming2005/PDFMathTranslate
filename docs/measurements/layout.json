@@ -1,0 +1,68 @@
+{
+  "repeated_lines": {
+    "detections": 20,
+    "adjusted": 2
+  },
+  "papers": {
+    "chen12a": {
+      "detections": 50,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 2,
+      "missing_spaces": 2
+    },
+    "desmedt12a": {
+      "detections": 72,
+      "adjusted": 1,
+      "paragraphs_with_missing_spaces": 7,
+      "missing_spaces": 11
+    },
+    "fortin12a": {
+      "detections": 48,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 5,
+      "missing_spaces": 5
+    },
+    "gould12a": {
+      "detections": 65,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 5,
+      "missing_spaces": 5
+    },
+    "lee12b": {
+      "detections": 63,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 6,
+      "missing_spaces": 6
+    },
+    "nickisch12a": {
+      "detections": 85,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 11,
+      "missing_spaces": 11
+    },
+    "pedregosa11a": {
+      "detections": 89,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 10,
+      "missing_spaces": 10
+    },
+    "rieck12a": {
+      "detections": 69,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 2,
+      "missing_spaces": 2
+    },
+    "verstraeten12a": {
+      "detections": 53,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 7,
+      "missing_spaces": 7
+    },
+    "zeng12a": {
+      "detections": 53,
+      "adjusted": 0,
+      "paragraphs_with_missing_spaces": 3,
+      "missing_spaces": 3
+    }
+  }
+}

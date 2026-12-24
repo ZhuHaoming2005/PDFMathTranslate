@@ -1,0 +1,28 @@
+{
+  "runs": [
+    {
+      "input": "regular.pdf",
+      "translated": 20,
+      "mock_calls": 2,
+      "hits": 18,
+      "no_cache": false,
+      "styled_segments": 36
+    },
+    {
+      "input": "reverse.pdf",
+      "translated": 20,
+      "mock_calls": 0,
+      "hits": 20,
+      "no_cache": false,
+      "styled_segments": 36
+    },
+    {
+      "input": "regular.pdf",
+      "translated": 20,
+      "mock_calls": 20,
+      "hits": 0,
+      "no_cache": true,
+      "styled_segments": 36
+    }
+  ]
+}

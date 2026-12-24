@@ -1,0 +1,90 @@
+"""Atomic TOML updates. No credential values pass through the store."""
+
+import os
+import tempfile
+import threading
+import tomllib
+from pathlib import Path
+from typing import Literal, Self
+
+import tomli_w
+from pydantic import TypeAdapter, model_validator
+
+from .models import AppConfig, EnvName, Model, Name, ProviderProfile
+from .paths import config_path
+
+
+class KeyUpdate(Model):
+    action: Literal["keep", "replace", "clear"] = "keep"
+    api_key_env: EnvName | None = None
+
+    @model_validator(mode="after")
+    def check_action(self) -> Self:
+        if (self.action == "replace") != (self.api_key_env is not None):
+            raise ValueError("Only replace takes an environment variable name")
+        return self
+
+
+def load_config(path: Path | None = None) -> AppConfig:
+    file = path or config_path()
+    if not file.exists():
+        return AppConfig()
+    with file.open("rb") as stream:
+        return AppConfig.model_validate(tomllib.load(stream))
+
+
+def save_config(config: AppConfig, path: Path | None = None) -> None:
+    file = path or config_path()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    data = tomli_w.dumps(config.model_dump(mode="json", exclude_none=True)).encode()
+    fd, name = tempfile.mkstemp(dir=file.parent, prefix=".pdftrans-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, file)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+class ProfileManager:
+    def __init__(self, path: Path | None = None, config: AppConfig | None = None):
+        self.path = path or config_path()
+        self.config = config or load_config(self.path)
+        self._lock = threading.Lock()
+
+    def put(
+        self, name: str, profile: ProviderProfile, key: KeyUpdate, *, default: bool = False
+    ) -> None:
+        name = TypeAdapter(Name).validate_python(name)
+        if profile.api_key_env is not None:
+            raise ValueError("Use a separate key update")
+        with self._lock:
+            existing = self.config.profiles.get(name)
+            env = existing.api_key_env if key.action == "keep" and existing else key.api_key_env
+            profiles = {
+                **self.config.profiles,
+                name: profile.model_copy(update={"api_key_env": env}),
+            }
+            defaults = self.config.defaults
+            if default or not defaults.profile:
+                defaults = defaults.model_copy(update={"profile": name})
+            self._commit(profiles, defaults)
+
+    def delete(self, name: str) -> None:
+        with self._lock:
+            profiles = self.config.profiles.copy()
+            profiles.pop(name)
+            defaults = self.config.defaults
+            clear = {
+                field: None
+                for field in ("profile", "term_profile")
+                if getattr(defaults, field) == name
+            }
+            self._commit(profiles, defaults.model_copy(update=clear))
+
+    def _commit(self, profiles, defaults) -> None:
+        updated = self.config.model_copy(update={"profiles": profiles, "defaults": defaults})
+        save_config(updated, self.path)
+        self.config = updated

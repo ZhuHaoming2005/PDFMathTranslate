@@ -1,0 +1,62 @@
+[
+  {
+    "url": "https://www.jmlr.org/papers/volume13/chen12a/chen12a.pdf",
+    "bytes": 224993,
+    "pages": 4,
+    "sha256": "86b564f8ef685197fb0b047cd58d8e34ae52ced941a613b9ef3b5d65a79cf92c"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/gould12a/gould12a.pdf",
+    "bytes": 132022,
+    "pages": 5,
+    "sha256": "c3b0343f2399fa18df4448d4fa031c8b83676477b4a9f124725f4b08dc02a681"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/rieck12a/rieck12a.pdf",
+    "bytes": 413354,
+    "pages": 5,
+    "sha256": "4fc032e916ce01f5ff04e3a1b8768253eb3a1399111a4ef33b99651be5b854d8"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/verstraeten12a/verstraeten12a.pdf",
+    "bytes": 114319,
+    "pages": 4,
+    "sha256": "3ecf4681bad8dc69d48cc93bc5bd9fd23cc134b57d64fc8c4cbe56f8ce056714"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/lee12b/lee12b.pdf",
+    "bytes": 290788,
+    "pages": 5,
+    "sha256": "59753355aac4a5d6dc705aceedf531b030326bd95460cce768a896688a559cc3"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/zeng12a/zeng12a.pdf",
+    "bytes": 61471,
+    "pages": 4,
+    "sha256": "ee6ede60810b1792df35bac92ba531d040122c2af9ff77781c34496c32892c40"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/fortin12a/fortin12a.pdf",
+    "bytes": 302542,
+    "pages": 5,
+    "sha256": "475048a6074169552252e732bfb0d5a3e8e006b1eaf1eb81e6dd3954013c14b2"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/desmedt12a/desmedt12a.pdf",
+    "bytes": 94192,
+    "pages": 5,
+    "sha256": "f2002e816d3ead0d1a93db7f2be3edf60253f48f4027f8758744a95a63a8f27c"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume13/nickisch12a/nickisch12a.pdf",
+    "bytes": 86630,
+    "pages": 5,
+    "sha256": "25103f694ba563059942e0f31c3a835da2e165eb256464f6f5a5fdd7fe30c773"
+  },
+  {
+    "url": "https://www.jmlr.org/papers/volume12/pedregosa11a/pedregosa11a.pdf",
+    "bytes": 42310,
+    "pages": 6,
+    "sha256": "1c338a6b3c6c1dcafda3990a8098b8b50dd6c77616361396fb75f6822c6e0778"
+  }
+]

@@ -1,0 +1,85 @@
+{
+  "wheel_sha256": "0ee093df89ea0456ec9a2ffbf74da2ff5319d69d97c1c57715dc89f55876539e",
+  "scope": "Loopback REST and SSE, manual glossary edits with auto extraction enabled. Restart server from the direct to the rebuilt wheel after the original. Each submission replayed while active. New upload name per CSV variant. Use fixtures, response logic and vocabulary from tokens-glossary.json.",
+  "file": "academic.pdf",
+  "encoding": "o200k_base",
+  "jobs": [
+    {
+      "label": "original",
+      "requests": 10,
+      "hits": 0,
+      "tokens": 5814,
+      "translated": 12,
+      "exported": 3,
+      "text_sha256": [
+        "8ec70cbc24f1e15874ab553f678ba3217b43c6f3981203257bea2485460f1145",
+        "fe243e5d5eb15f06b6bd02499c2b87975a24c9049b4da93e137f017112001d02",
+        "fae7cffe022dbed4d6999a41543caca3c28cd7f243fa3e1d86964a2112dd21bb"
+      ],
+      "pixels_144dpi_sha256": [
+        "4454515b48e03a90e8dc2d4186ccc390ac9666e6fad3be81cca03cd71132c443",
+        "2208cb9dfb51ba6e0fd4bf3e22e5faf398acb53c96665760ac62c72765b931d4",
+        "3588f8d8403f54543a9274e6bb996bf6cb526154b0c77adfc81e2d51636d0a9c"
+      ]
+    },
+    {
+      "label": "unrelated",
+      "requests": 0,
+      "hits": 10,
+      "tokens": 0,
+      "translated": 12,
+      "exported": 3,
+      "text_sha256": [
+        "8ec70cbc24f1e15874ab553f678ba3217b43c6f3981203257bea2485460f1145",
+        "fe243e5d5eb15f06b6bd02499c2b87975a24c9049b4da93e137f017112001d02",
+        "fae7cffe022dbed4d6999a41543caca3c28cd7f243fa3e1d86964a2112dd21bb"
+      ],
+      "pixels_144dpi_sha256": [
+        "4454515b48e03a90e8dc2d4186ccc390ac9666e6fad3be81cca03cd71132c443",
+        "2208cb9dfb51ba6e0fd4bf3e22e5faf398acb53c96665760ac62c72765b931d4",
+        "3588f8d8403f54543a9274e6bb996bf6cb526154b0c77adfc81e2d51636d0a9c"
+      ]
+    },
+    {
+      "label": "change",
+      "requests": 2,
+      "hits": 8,
+      "tokens": 1281,
+      "translated": 12,
+      "exported": 3,
+      "text_sha256": [
+        "8ec70cbc24f1e15874ab553f678ba3217b43c6f3981203257bea2485460f1145",
+        "fe243e5d5eb15f06b6bd02499c2b87975a24c9049b4da93e137f017112001d02",
+        "ed3528fb6886e49054de9e7d2df68b2e9a9ea4cee372d08cebefa01225dcc929"
+      ],
+      "pixels_144dpi_sha256": [
+        "4454515b48e03a90e8dc2d4186ccc390ac9666e6fad3be81cca03cd71132c443",
+        "2208cb9dfb51ba6e0fd4bf3e22e5faf398acb53c96665760ac62c72765b931d4",
+        "b18493150d1f12d478f80b5e894eec5c447f6386ec928d39d24e446474ea78dd"
+      ]
+    },
+    {
+      "label": "bypass",
+      "requests": 10,
+      "hits": 0,
+      "tokens": 5814,
+      "translated": 12,
+      "exported": 3,
+      "text_sha256": [
+        "8ec70cbc24f1e15874ab553f678ba3217b43c6f3981203257bea2485460f1145",
+        "fe243e5d5eb15f06b6bd02499c2b87975a24c9049b4da93e137f017112001d02",
+        "ed3528fb6886e49054de9e7d2df68b2e9a9ea4cee372d08cebefa01225dcc929"
+      ],
+      "pixels_144dpi_sha256": [
+        "4454515b48e03a90e8dc2d4186ccc390ac9666e6fad3be81cca03cd71132c443",
+        "2208cb9dfb51ba6e0fd4bf3e22e5faf398acb53c96665760ac62c72765b931d4",
+        "b18493150d1f12d478f80b5e894eec5c447f6386ec928d39d24e446474ea78dd"
+      ]
+    }
+  ],
+  "changed_csv_same_key_before_and_after_restart": 409,
+  "active_and_restarted_idempotent": true,
+  "only_changed_payloads_sent": true,
+  "translated_pages_match_bypass": true,
+  "workspaces_clean": true
+}

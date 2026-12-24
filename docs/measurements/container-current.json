@@ -1,0 +1,66 @@
+{
+  "uid": 10001,
+  "init": "tini",
+  "orphan_reaped": true,
+  "doctor": {
+    "python": "3.14.11",
+    "executable": "/data/bin/python",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.36",
+    "engine_path": "/data/lib/python3.14/site-packages/babeldoc/__init__.py",
+    "versions": {
+      "pdftrans": "3.0.0",
+      "BabelDOC": "0.8.2",
+      "pymupdf": "1.28.2",
+      "onnxruntime": "1.32.0",
+      "fastapi": "0.168.4",
+      "starlette": "1.11.2"
+    },
+    "capture_stages": true,
+    "model_loads": 1,
+    "assets": "/data/.cache/babeldoc",
+    "available_providers": [
+      "AzureExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "execution_providers": [
+      "CPUExecutionProvider"
+    ]
+  },
+  "jobs": [
+    {
+      "input": "translate.cli.plain.text.pdf",
+      "seq": 16,
+      "translated": 2,
+      "markers": 2
+    },
+    {
+      "input": "scan.pdf",
+      "seq": 16,
+      "translated": 4,
+      "markers": 4
+    },
+    {
+      "input": "styles.pdf",
+      "seq": 17,
+      "translated": 7,
+      "markers": 5
+    }
+  ],
+  "runtime_id": "sha256:8b71e0eb2462dd38c322d36c6539aa4d1d1789b7fef4f4f1a7ce0c17de14afc6",
+  "system_bytes": 131996944,
+  "wheel_sha256": "d3c8d6d7bb0fa7e83ba6acdf806fb98ced972b8785cf4237564a1c59c2d4dcca",
+  "package_directory": "/data/lib/python3.14/site-packages",
+  "read_only_root": true,
+  "network": "none",
+  "base_image_layers_match": true,
+  "rebuilt_package_layer_identical": false,
+  "runtime_config_matches": true,
+  "same_versions_as_full_image": {
+    "libglib2.0-0:amd64": "2.74.6-2+deb12u9",
+    "tesseract-ocr-eng": "1:4.1.0-2",
+    "libgomp1:amd64": "12.2.0-14+deb12u1",
+    "tini": "0.19.0-1+b3"
+  },
+  "runtime_only_image": true,
+  "test": "Dockerfile runtime OS layers with freshly installed dependencies and the current wheel in a read-only package directory on tmpfs"
+}

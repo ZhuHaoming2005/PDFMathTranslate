@@ -1,0 +1,14 @@
+{
+  "chromium": "156.0.8078.79",
+  "pages": 40,
+  "source_bytes": 59072114,
+  "translated_bytes": 59355000,
+  "first_two_panes_ms": 1299,
+  "first_pdf_bytes": 16190954,
+  "first_body_bytes": 16639312,
+  "ranges": 164,
+  "initial_renderer_rss": 218206208,
+  "peak_renderer_rss": 856481792,
+  "peak_page_js_heap": 11005584,
+  "max_canvases": 6
+}

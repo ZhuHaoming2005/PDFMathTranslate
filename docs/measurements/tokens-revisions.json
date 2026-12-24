@@ -1,0 +1,219 @@
+{
+  "wheel_sha256": "0ee093df89ea0456ec9a2ffbf74da2ff5319d69d97c1c57715dc89f55876539e",
+  "file": "academic.pdf",
+  "source_sha256": "ab6dbbee16c75d6c876de6979705f3ef78d0f9bd6adf3fb86a8bab1364af340b",
+  "scope": "Loopback message content and fixed replies, same endpoint and cache per group, mono, strict. Compared the complete JSON payloads per request using SHA-256.",
+  "encoding": "o200k_base",
+  "edit": "In the text stream of page 3, replace the single ASCII hexadecimal string for examines with explores. Keep other streams unchanged.",
+  "jobs": [
+    {
+      "extract_terms": false,
+      "translated": 12,
+      "skipped": 3,
+      "exported_terms": 0,
+      "unchanged_output_pages": [
+        1,
+        2
+      ],
+      "changed_output_pages": [
+        3
+      ],
+      "same_edited_pixels_text_summary_glossary": true,
+      "only_changed_payloads_sent": true,
+      "edited_text_sha256": [
+        "8ec70cbc24f1e15874ab553f678ba3217b43c6f3981203257bea2485460f1145",
+        "fe243e5d5eb15f06b6bd02499c2b87975a24c9049b4da93e137f017112001d02",
+        "afac667eb01fd20846eb871ceea105f7cbdca82085531b65cb622ca212e85ef3"
+      ],
+      "edited_pixels_144dpi_sha256": [
+        "4454515b48e03a90e8dc2d4186ccc390ac9666e6fad3be81cca03cd71132c443",
+        "2208cb9dfb51ba6e0fd4bf3e22e5faf398acb53c96665760ac62c72765b931d4",
+        "94dad6da0530c7a39a8490f123f04e49b72ebdeb8aecd0a5ea282a77f12324de"
+      ],
+      "runs": {
+        "original": {
+          "requests": 8,
+          "batch": 5,
+          "fallback": 3,
+          "cache_hits": 0,
+          "input": 3356,
+          "batch_input": 2617,
+          "fallback_input": 739,
+          "template_and_context": 2752,
+          "source_text": 348,
+          "batch_rows": 12,
+          "output": 515,
+          "total": 3871
+        },
+        "edit": {
+          "requests": 1,
+          "batch": 1,
+          "fallback": 0,
+          "cache_hits": 7,
+          "input": 525,
+          "batch_input": 525,
+          "fallback_input": 0,
+          "template_and_context": 422,
+          "source_text": 50,
+          "batch_rows": 2,
+          "output": 77,
+          "total": 602
+        },
+        "repeat_edit": {
+          "requests": 0,
+          "batch": 0,
+          "fallback": 0,
+          "cache_hits": 8,
+          "input": 0,
+          "batch_input": 0,
+          "fallback_input": 0,
+          "template_and_context": 0,
+          "source_text": 0,
+          "batch_rows": 0,
+          "output": 0,
+          "total": 0
+        },
+        "bypass_edit": {
+          "requests": 8,
+          "batch": 5,
+          "fallback": 3,
+          "cache_hits": 0,
+          "input": 3356,
+          "batch_input": 2617,
+          "fallback_input": 739,
+          "template_and_context": 2752,
+          "source_text": 348,
+          "batch_rows": 12,
+          "output": 515,
+          "total": 3871
+        },
+        "original_again": {
+          "requests": 0,
+          "batch": 0,
+          "fallback": 0,
+          "cache_hits": 8,
+          "input": 0,
+          "batch_input": 0,
+          "fallback_input": 0,
+          "template_and_context": 0,
+          "source_text": 0,
+          "batch_rows": 0,
+          "output": 0,
+          "total": 0
+        }
+      }
+    },
+    {
+      "extract_terms": true,
+      "translated": 12,
+      "skipped": 3,
+      "exported_terms": 4,
+      "unchanged_output_pages": [
+        1,
+        2
+      ],
+      "changed_output_pages": [
+        3
+      ],
+      "same_edited_pixels_text_summary_glossary": true,
+      "only_changed_payloads_sent": true,
+      "edited_text_sha256": [
+        "8ec70cbc24f1e15874ab553f678ba3217b43c6f3981203257bea2485460f1145",
+        "fe243e5d5eb15f06b6bd02499c2b87975a24c9049b4da93e137f017112001d02",
+        "afac667eb01fd20846eb871ceea105f7cbdca82085531b65cb622ca212e85ef3"
+      ],
+      "edited_pixels_144dpi_sha256": [
+        "4454515b48e03a90e8dc2d4186ccc390ac9666e6fad3be81cca03cd71132c443",
+        "2208cb9dfb51ba6e0fd4bf3e22e5faf398acb53c96665760ac62c72765b931d4",
+        "94dad6da0530c7a39a8490f123f04e49b72ebdeb8aecd0a5ea282a77f12324de"
+      ],
+      "runs": {
+        "original": {
+          "requests": 11,
+          "batch": 5,
+          "fallback": 3,
+          "cache_hits": 0,
+          "input": 5241,
+          "batch_input": 3066,
+          "fallback_input": 969,
+          "template_and_context": 4439,
+          "source_text": 546,
+          "batch_rows": 12,
+          "output": 603,
+          "total": 5844,
+          "term": 3,
+          "term_input": 1206,
+          "term_output": 88
+        },
+        "edit": {
+          "requests": 2,
+          "batch": 1,
+          "fallback": 0,
+          "cache_hits": 9,
+          "input": 1016,
+          "batch_input": 614,
+          "fallback_input": 0,
+          "template_and_context": 847,
+          "source_text": 116,
+          "batch_rows": 2,
+          "output": 106,
+          "total": 1122,
+          "term": 1,
+          "term_input": 402,
+          "term_output": 29
+        },
+        "repeat_edit": {
+          "requests": 0,
+          "batch": 0,
+          "fallback": 0,
+          "cache_hits": 11,
+          "input": 0,
+          "batch_input": 0,
+          "fallback_input": 0,
+          "template_and_context": 0,
+          "source_text": 0,
+          "batch_rows": 0,
+          "output": 0,
+          "total": 0,
+          "term": 0,
+          "term_input": 0,
+          "term_output": 0
+        },
+        "bypass_edit": {
+          "requests": 11,
+          "batch": 5,
+          "fallback": 3,
+          "cache_hits": 0,
+          "input": 5241,
+          "batch_input": 3066,
+          "fallback_input": 969,
+          "template_and_context": 4439,
+          "source_text": 546,
+          "batch_rows": 12,
+          "output": 603,
+          "total": 5844,
+          "term": 3,
+          "term_input": 1206,
+          "term_output": 88
+        },
+        "original_again": {
+          "requests": 0,
+          "batch": 0,
+          "fallback": 0,
+          "cache_hits": 11,
+          "input": 0,
+          "batch_input": 0,
+          "fallback_input": 0,
+          "template_and_context": 0,
+          "source_text": 0,
+          "batch_rows": 0,
+          "output": 0,
+          "total": 0,
+          "term": 0,
+          "term_input": 0,
+          "term_output": 0
+        }
+      }
+    }
+  ]
+}

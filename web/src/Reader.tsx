@@ -1,0 +1,409 @@
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useCallback,
+  type RefObject,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { ChevronLeft, ChevronRight, Minus, Plus, Download } from "lucide-react";
+import {
+  GlobalWorkerOptions,
+  PDFDataRangeTransport,
+  getDocument,
+  type PDFDocumentProxy,
+  type RenderTask,
+  type PDFPageProxy,
+} from "pdfjs-dist";
+import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { artifact, type Job, type View } from "./api";
+import { mappedViews, pageForView, visibleRange, type PageTarget } from "./mapping";
+
+GlobalWorkerOptions.workerSrc = worker;
+const resource = (name: string) => new URL("pdfjs/" + name + "/", document.baseURI).href;
+
+// File sizes come from the committed manifest. Start large documents with a byte range
+// instead of sending a full GET first and aborting it after the response headers arrive.
+class FileRanges extends PDFDataRangeTransport {
+  private readonly controller = new AbortController();
+  constructor(
+    private url: string,
+    length: number,
+    private fallback: () => void,
+  ) {
+    super(length, null, true);
+  }
+
+  override requestDataRange(begin: number, end: number) {
+    const signal = this.controller.signal;
+    if (signal.aborted) return;
+    const interval = `${begin}-${end - 1}`;
+    fetch(this.url, {
+      headers: { Range: `bytes=${interval}` },
+      credentials: "same-origin",
+      signal,
+    })
+      .then(async (response) => {
+        if (
+          response.status !== 206 ||
+          response.headers.get("Content-Range") !== `bytes ${interval}/${this.length}`
+        ) {
+          await response.body?.cancel();
+          throw new Error("range_unavailable");
+        }
+        const chunk = new Uint8Array(await response.arrayBuffer());
+        if (chunk.byteLength !== end - begin) throw new Error("range_incomplete");
+        if (!signal.aborted) this.onDataRange(begin, chunk);
+      })
+      .catch(() => {
+        if (!signal.aborted) {
+          this.abort();
+          this.fallback();
+        }
+      });
+  }
+
+  override abort() {
+    this.controller.abort();
+  }
+}
+
+function Sheet({
+  pdf,
+  target,
+  width,
+  height,
+  offset,
+}: {
+  pdf: PDFDocumentProxy;
+  target: PageTarget;
+  width: number;
+  height: number;
+  offset: number;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const canvas = ref.current!;
+    let active = true;
+    let render: RenderTask | undefined;
+    let sheet: PDFPageProxy | undefined;
+    setFailed(false);
+    async function draw() {
+      sheet = await pdf.getPage(target.page);
+      if (!active) return;
+      const base = sheet.getViewport({ scale: 1 });
+      const parts = target.side === "full" ? 1 : 2;
+      const cssScale = Math.min((width * parts) / base.width, height / base.height);
+      const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(10_000_000 / (width * height)));
+      const viewport = sheet.getViewport({ scale: cssScale * ratio });
+      canvas.width = Math.ceil(viewport.width / parts);
+      canvas.height = Math.ceil(viewport.height);
+      canvas.style.width = viewport.width / parts / ratio + "px";
+      canvas.style.height = viewport.height / ratio + "px";
+      render = sheet.render({
+        canvas,
+        viewport,
+        transform: target.side === "right" ? [1, 0, 0, 1, -viewport.width / 2, 0] : undefined,
+      });
+      await render.promise;
+      if (active) canvas.dataset.rendered = "true";
+    }
+    draw().catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => {
+      active = false;
+      render?.cancel();
+      sheet?.cleanup();
+      canvas.width = canvas.height = 0;
+      delete canvas.dataset.rendered;
+    };
+  }, [pdf, target.page, target.side, width, height]);
+  return (
+    <div className="sheet" style={{ top: offset, width, height }} data-page={target.page}>
+      {failed && <p>{t("pdfError")}</p>}
+      <canvas ref={ref} aria-label={String(target.page)} />
+    </div>
+  );
+}
+
+type Position = { position: number; count: number };
+interface PaneProps {
+  url: string;
+  bytes?: number;
+  pages?: PageTarget[];
+  zoom: number;
+  initialPage: number;
+  scroller: RefObject<HTMLDivElement | null>;
+  onPosition: (data: Position) => void;
+  label: string;
+}
+
+function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, label }: PaneProps) {
+  const [pdf, setPdf] = useState<PDFDocumentProxy>();
+  const [useNative, setUseNative] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [top, setTop] = useState(0);
+  const [aspect, setAspect] = useState(1.4);
+  const { t } = useTranslation();
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) =>
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height }),
+    );
+    observer.observe(scroller.current!);
+    return () => observer.disconnect();
+  }, [scroller]);
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    setPdf(undefined);
+    const range =
+      !useNative && bytes && bytes > 2 * 1024 * 1024
+        ? new FileRanges(url, bytes, () => {
+            if (live) setUseNative(true);
+          })
+        : undefined;
+    const loading = getDocument({
+      ...(range ? { range } : { url }),
+      cMapUrl: resource("cmaps"),
+      cMapPacked: true,
+      standardFontDataUrl: resource("standard_fonts"),
+      wasmUrl: resource("wasm"),
+      iccUrl: resource("iccs"),
+      withCredentials: true,
+      disableAutoFetch: true,
+      disableStream: true,
+      rangeChunkSize: 32 * 1024,
+    });
+    loading.promise
+      .then(async (doc) => {
+        const first = await doc.getPage(pages?.[0]?.page ?? 1);
+        const box = first.getViewport({ scale: 1 });
+        if (live) {
+          setAspect((box.height / box.width) * (pages?.[0] && pages[0].side !== "full" ? 2 : 1));
+          setPdf(doc);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          if (range) setUseNative(true);
+          else setFailed(true);
+        }
+      });
+    return () => {
+      live = false;
+      range?.abort();
+      void loading.destroy().catch(() => {});
+    };
+  }, [url, pages, bytes, useNative]);
+  const count = pdf ? (pages?.length ?? pdf.numPages) : 0;
+  const width = Math.max(1, Math.floor((size.width - 32) * zoom));
+  const height = Math.round(width * aspect);
+  const stride = height + 16;
+  const { first, last } = visibleRange(count, top, size.height, stride, top > 0 ? 1 : 0);
+  const anchor = useRef(initialPage - 1);
+  useLayoutEffect(() => {
+    if (!count || !size.width) return;
+    const box = scroller.current!;
+    box.scrollTop = Math.min(count - 1, anchor.current) * stride;
+    setTop(box.scrollTop);
+    onPosition({ position: box.scrollTop / stride, count });
+  }, [count, stride, onPosition, scroller, size.width]);
+  return (
+    <div
+      className="pane"
+      ref={scroller}
+      data-stride={stride}
+      aria-label={label}
+      onScroll={(e) => {
+        if (!count) return;
+        anchor.current = e.currentTarget.scrollTop / stride;
+        setTop(e.currentTarget.scrollTop);
+        onPosition({ position: e.currentTarget.scrollTop / stride, count });
+      }}
+    >
+      {failed ? (
+        <div className="empty">{t("pdfError")}</div>
+      ) : !pdf ? (
+        <div className="empty">{t("loading")}…</div>
+      ) : (
+        <div
+          className="paper"
+          style={{ height: (count - 1) * stride + Math.max(stride + 16, size.height), width: width + 32 }}
+        >
+          {size.width > 0 &&
+            Array.from({ length: Math.max(0, last - first) }, (_, i) => i + first).map((index) => (
+              <Sheet
+                key={index}
+                pdf={pdf}
+                width={width}
+                height={height}
+                offset={index * stride + 16}
+                target={pages?.[index] ?? { page: index + 1, side: "full" }}
+              />
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function go(element: HTMLDivElement | null, position: number) {
+  if (!element) return;
+  const target = Number(element.dataset.stride) * position;
+  if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
+}
+
+export default function Reader({ job }: { job: Job }) {
+  const { t } = useTranslation();
+  const mapped = useMemo(() => mappedViews(job), [job]);
+  const choices: View[] = ["source"];
+  if (mapped.original.length) choices.unshift("compare");
+  for (const file of job.manifest) if (file.kind !== "glossary") choices.push(file.kind);
+  const [view, setView] = useState<View>(mapped.original.length ? "compare" : mapped.kind);
+  const [zoom, setZoom] = useState(1);
+  const [initialPage, setInitialPage] = useState(1);
+  const [pos, setPos] = useState<Position>({ position: 0, count: 0 });
+  const left = useRef<HTMLDivElement>(null);
+  const right = useRef<HTMLDivElement>(null);
+  const syncLeft = useCallback((state: Position) => {
+    setPos(state);
+    go(right.current, state.position);
+  }, []);
+  const syncRight = useCallback((state: Position) => {
+    setPos(state);
+    go(left.current, state.position);
+  }, []);
+  const source = artifact(job, "source", true);
+  const translated = artifact(job, mapped.kind, true);
+  const sourceSize = job.input_manifest.find((item) => item.filename === "source.pdf")?.size;
+  const fileSize = (kind: View) =>
+    kind === "source" ? sourceSize : job.manifest.find((item) => item.kind === kind)?.size;
+  const current = Math.min(pos.count, Math.floor(pos.position + 0.01) + 1);
+  function switchTo(choice: View) {
+    if (choice === view) return;
+    setInitialPage(pageForView(job, view, current, choice));
+    setPos({ position: 0, count: 0 });
+    setView(choice);
+  }
+  return (
+    <div className="reader">
+      <div className="reader-tools">
+        <div className="filters">
+          {choices.map((choice) => (
+            <button key={choice} aria-pressed={view === choice} onClick={() => switchTo(choice)}>
+              {t(choice)}
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          <button
+            className="icon"
+            disabled={current <= 1}
+            aria-label={t("previous")}
+            onClick={() => go(left.current, current - 2)}
+          >
+            <ChevronLeft />
+          </button>
+          <label className="page-jump">
+            <input
+              key={current}
+              aria-label={t("pageNumber")}
+              inputMode="numeric"
+              disabled={!pos.count}
+              defaultValue={current || ""}
+              onFocus={(event) => event.target.select()}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+              onBlur={(event) => {
+                const value = Number(event.target.value);
+                const page =
+                  Number.isInteger(value) && value >= 1 && value <= pos.count ? value : current;
+                event.target.value = String(page);
+                go(left.current, page - 1);
+              }}
+            />
+            <small>/ {pos.count}</small>
+          </label>
+          <button
+            className="icon"
+            disabled={current >= pos.count}
+            aria-label={t("next")}
+            onClick={() => go(left.current, current)}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+        <div className="row">
+          <button
+            className="icon"
+            aria-label={t("zoomOut")}
+            disabled={zoom <= 0.6}
+            onClick={() => setZoom(Math.max(0.6, zoom - 0.2))}
+          >
+            <Minus />
+          </button>
+          <small>{Math.round(zoom * 100)}%</small>
+          <button
+            className="icon"
+            aria-label={t("zoomIn")}
+            disabled={zoom >= 2}
+            onClick={() => setZoom(Math.min(2, zoom + 0.2))}
+          >
+            <Plus />
+          </button>
+          <a
+            className="icon"
+            aria-label={t("download")}
+            href={artifact(job, view === "compare" ? mapped.kind : view)}
+            download
+          >
+            <Download />
+          </a>
+        </div>
+      </div>
+      <div className="panes" key={view}>
+        {view === "compare" ? (
+          <>
+            <Pane
+              url={source}
+              bytes={sourceSize}
+              pages={mapped.original}
+              zoom={zoom}
+              initialPage={initialPage}
+              label={t("source")}
+              scroller={left}
+              onPosition={syncLeft}
+            />
+            <Pane
+              url={translated}
+              bytes={fileSize(mapped.kind)}
+              pages={mapped.translated}
+              zoom={zoom}
+              initialPage={initialPage}
+              label={t("mono")}
+              scroller={right}
+              onPosition={syncRight}
+            />
+          </>
+        ) : (
+          <Pane
+            url={artifact(job, view, true)}
+            bytes={fileSize(view)}
+            zoom={zoom}
+            initialPage={initialPage}
+            label={t(view)}
+            scroller={left}
+            onPosition={setPos}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

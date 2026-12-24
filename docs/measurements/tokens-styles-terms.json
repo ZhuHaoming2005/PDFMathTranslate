@@ -1,0 +1,199 @@
+{
+  "wheel_sha256": "d3c8d6d7bb0fa7e83ba6acdf806fb98ced972b8785cf4237564a1c59c2d4dcca",
+  "encoding": "o200k_base",
+  "scope": "loopback message content only, excluding chat wrappers",
+  "scenario": "one_missing_tag",
+  "jobs": [
+    {
+      "file": "repeated.pdf",
+      "pages": 3,
+      "translated": 21,
+      "skipped": 0,
+      "same_text_pixels_and_summary": true,
+      "text_sha256": [
+        "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+        "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+        "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903"
+      ],
+      "pixels_144dpi_sha256": [
+        "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d",
+        "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d",
+        "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d"
+      ],
+      "runs": {
+        "cold": {
+          "requests": 10,
+          "batch": 5,
+          "fallback": 2,
+          "cache_hits": 3,
+          "input": 5554,
+          "batch_input": 3697,
+          "fallback_input": 633,
+          "template_and_context": 4152,
+          "source_text": 865,
+          "batch_rows": 21,
+          "output": 937,
+          "total": 6491,
+          "term": 3,
+          "term_input": 1224,
+          "term_output": 48
+        },
+        "warm": {
+          "requests": 0,
+          "batch": 0,
+          "fallback": 0,
+          "cache_hits": 8,
+          "input": 0,
+          "batch_input": 0,
+          "fallback_input": 0,
+          "template_and_context": 0,
+          "source_text": 0,
+          "batch_rows": 0,
+          "output": 0,
+          "total": 0,
+          "term": 0,
+          "term_input": 0,
+          "term_output": 0
+        },
+        "bypass": {
+          "requests": 13,
+          "batch": 5,
+          "fallback": 5,
+          "cache_hits": 0,
+          "input": 6510,
+          "batch_input": 3697,
+          "fallback_input": 1589,
+          "template_and_context": 5001,
+          "source_text": 972,
+          "batch_rows": 21,
+          "output": 1054,
+          "total": 7564,
+          "term": 3,
+          "term_input": 1224,
+          "term_output": 48
+        },
+        "compact": {
+          "requests": 13,
+          "batch": 5,
+          "fallback": 5,
+          "cache_hits": 0,
+          "input": 6176,
+          "batch_input": 3363,
+          "fallback_input": 1589,
+          "template_and_context": 4916,
+          "source_text": 972,
+          "batch_rows": 21,
+          "output": 1054,
+          "total": 7230,
+          "term": 3,
+          "term_input": 1224,
+          "term_output": 48
+        }
+      },
+      "styled_phrases": 15,
+      "pages_per_part": null,
+      "glossary_entries": 1,
+      "glossary_rows_sha256": "92a49313c5098f7c99cb3bd88b375cd60850d6b20df36e8a09241a55278b1c0f"
+    },
+    {
+      "file": "repeated.pdf",
+      "pages": 3,
+      "translated": 21,
+      "skipped": 0,
+      "same_text_pixels_and_summary": true,
+      "text_sha256": [
+        "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+        "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+        "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903"
+      ],
+      "pixels_144dpi_sha256": [
+        "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d",
+        "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d",
+        "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d"
+      ],
+      "runs": {
+        "cold": {
+          "requests": 4,
+          "batch": 2,
+          "fallback": 1,
+          "cache_hits": 6,
+          "input": 2151,
+          "batch_input": 1420,
+          "fallback_input": 323,
+          "template_and_context": 1673,
+          "source_text": 298,
+          "batch_rows": 7,
+          "output": 334,
+          "total": 2485,
+          "term": 1,
+          "term_input": 408,
+          "term_output": 16
+        },
+        "warm": {
+          "requests": 0,
+          "batch": 0,
+          "fallback": 0,
+          "cache_hits": 9,
+          "input": 0,
+          "batch_input": 0,
+          "fallback_input": 0,
+          "template_and_context": 0,
+          "source_text": 0,
+          "batch_rows": 0,
+          "output": 0,
+          "total": 0,
+          "term": 0,
+          "term_input": 0,
+          "term_output": 0
+        },
+        "bypass": {
+          "requests": 12,
+          "batch": 6,
+          "fallback": 3,
+          "cache_hits": 0,
+          "input": 6453,
+          "batch_input": 4260,
+          "fallback_input": 969,
+          "template_and_context": 5019,
+          "source_text": 894,
+          "batch_rows": 21,
+          "output": 1002,
+          "total": 7455,
+          "term": 3,
+          "term_input": 1224,
+          "term_output": 48
+        },
+        "compact": {
+          "requests": 12,
+          "batch": 6,
+          "fallback": 3,
+          "cache_hits": 0,
+          "input": 6102,
+          "batch_input": 3909,
+          "fallback_input": 969,
+          "template_and_context": 4917,
+          "source_text": 894,
+          "batch_rows": 21,
+          "output": 1002,
+          "total": 7104,
+          "term": 3,
+          "term_input": 1224,
+          "term_output": 48
+        }
+      },
+      "styled_phrases": 15,
+      "pages_per_part": 1,
+      "glossary_entries": 1,
+      "glossary_rows_sha256": "92a49313c5098f7c99cb3bd88b375cd60850d6b20df36e8a09241a55278b1c0f"
+    }
+  ],
+  "control": "--repeated --extract-terms, no tag corruption",
+  "same_as_control": [
+    "text_sha256",
+    "pixels_144dpi_sha256",
+    "glossary_rows_sha256",
+    "translated",
+    "skipped",
+    "styled_phrases"
+  ]
+}

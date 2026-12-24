@@ -1,0 +1,30 @@
+{
+  "source": "translate.cli.text.with.figure.pdf",
+  "delay_sec": 0.25,
+  "jobs": [
+    {
+      "mode": "empty",
+      "elapsed": 12.885,
+      "requests": 16,
+      "hits": 0,
+      "translated": 16,
+      "characters": 5146
+    },
+    {
+      "mode": "populated",
+      "elapsed": 6.779,
+      "requests": 0,
+      "hits": 16,
+      "translated": 16,
+      "characters": 0
+    },
+    {
+      "mode": "bypass",
+      "elapsed": 12.615,
+      "requests": 16,
+      "hits": 0,
+      "translated": 16,
+      "characters": 5146
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+[
+  {
+    "filename": "translate.cli.font.unknown.pdf",
+    "bytes": 112095,
+    "sha256": "df5b2f39bc79df8b6b3b10d88349b3bdbb92d17e133a821800240cdbe1a1d24b"
+  },
+  {
+    "filename": "translate.cli.plain.text.pdf",
+    "bytes": 111717,
+    "sha256": "83a23dccaeb8f1b8caa2472268586e337df243bc3fa76dfc5fdb8785cb5a7f2b"
+  },
+  {
+    "filename": "translate.cli.text.with.figure.pdf",
+    "bytes": 1280701,
+    "sha256": "74440d2709043263e228e6f3f44fa068238ed4322cda63f5681e500fec3eb9f4"
+  }
+]

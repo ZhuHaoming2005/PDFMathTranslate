@@ -1,0 +1,294 @@
+{
+  "wheel_sha256": "d3c8d6d7bb0fa7e83ba6acdf806fb98ced972b8785cf4237564a1c59c2d4dcca",
+  "previous_wheel_sha256": "0ee093df89ea0456ec9a2ffbf74da2ff5319d69d97c1c57715dc89f55876539e",
+  "platform": "Linux x86-64",
+  "translation_backend": "Deterministic local HTTP only",
+  "tests": {
+    "default": 426,
+    "engine": 70,
+    "soak": 8,
+    "pytest_default_seconds": 54.65,
+    "deprecations_as_errors": true
+  },
+  "static_checks": {
+    "ruff": "pass",
+    "ruff_format": "pass",
+    "pyright_errors": 0,
+    "pyright_warnings": 0,
+    "c901_before": 18,
+    "c901_after": 0,
+    "vitest_passed": 6,
+    "typescript_build": "pass",
+    "prettier": "pass"
+  },
+  "packaging": {
+    "equal_wheels": true,
+    "packages": 79,
+    "verified_runtime_files": 283,
+    "static_files": 211,
+    "binary_dependency_resolutions": 15,
+    "documented_openapi_operations": 22,
+    "pyright_external_sdk_passed": 2
+  },
+  "playwright": {
+    "direct": {
+      "passed": 9,
+      "duration": "3.8m",
+      "node_on_server_path": false
+    },
+    "rebuilt": {
+      "passed": 9,
+      "duration": "4.1m",
+      "node_on_server_path": false
+    }
+  },
+  "dual_download": {
+    "translated_phrases": 5,
+    "bytes": 1068494,
+    "text_sha256": "10ce7bd5cfbf45613f7caa5a678f4b00e03a084b18185a805a0018c72799f802",
+    "pixels_144dpi_sha256": "ec0b6816d498f40e09cd6f637a602f33b441cceadc1fb5b4eeea605ff9c2ea41",
+    "original_pixels_unchanged": true
+  },
+  "offline": {
+    "files": 182,
+    "unpacked_bytes": 352451566,
+    "archive_bytes": 223571497,
+    "archive_entries_match": true,
+    "network": "denied by audit hook",
+    "existing_sha256": "0c2f784f1c8d9bc7b9b99ad452bd97d87a3f83d0846b35224186b11495f274dc"
+  },
+  "container": "container-current.json",
+  "style_languages": {
+    "record": "style-languages.json",
+    "identical_previous_text_and_144dpi_pixels": true
+  },
+  "additional_context_recheck": {
+    "python": "3.13.18",
+    "passed": 2,
+    "cases": [
+      "success",
+      "one_missing_tag"
+    ],
+    "source": "tests/babeldoc_bridge/test_engine.py::test_confirmed_batches_reproduce_the_pdf_without_any_new_calls"
+  },
+  "fresh_build": {
+    "sync_locked_offline": true,
+    "static_source": false,
+    "missing_static_build_rejected": true,
+    "npm_ci_offline": true,
+    "source_without_installed_dependencies_copied": true,
+    "wheel_and_rebuilt_identical": true,
+    "wheel_sha256": "d3c8d6d7bb0fa7e83ba6acdf806fb98ced972b8785cf4237564a1c59c2d4dcca",
+    "default_passed": 426,
+    "default_skipped": 78
+  },
+  "supplemental_stress_checks": [
+    {
+      "python": "3.12.14",
+      "cache_ops": 3120,
+      "filename_checks": 4320,
+      "marker_pairs": 500
+    },
+    {
+      "python": "3.13.18",
+      "cache_ops": 3120,
+      "filename_checks": 4320,
+      "marker_pairs": 500
+    },
+    {
+      "python": "3.14.11",
+      "cache_ops": 3120,
+      "filename_checks": 4320,
+      "marker_pairs": 500
+    }
+  ],
+  "supplemental_stress_scope": "Separate from pytest. For each interpreter, 12 threads and 4 SQLite connections, 32 concurrent output groups with 3 artifacts per group, and seeded valid, invisible and missing markers.",
+  "context_replay": "tokens-context.json",
+  "stage_replay": {
+    "records": 14,
+    "verified": 14,
+    "translated": 755,
+    "scope": "10 JMLR documents and four additional captures. Stage record validation only."
+  },
+  "reader_with_parallel_pytest": {
+    "chromium": "156.0.8078.79",
+    "pages": 40,
+    "source_bytes": 59072114,
+    "translated_bytes": 59355000,
+    "first_two_panes_ms": 6273,
+    "first_pdf_bytes": 5967338,
+    "first_body_bytes": 6417928,
+    "ranges": 172,
+    "full_responses": 0,
+    "initial_renderer_rss": 214794240,
+    "peak_renderer_rss": 834011136,
+    "peak_page_js_heap": 9317596,
+    "max_canvases": 6
+  },
+  "python": [
+    {
+      "python": "3.12.14",
+      "passed": 504,
+      "seconds": 2597.41,
+      "soak": {
+        "pages": 10,
+        "translated": 60,
+        "skipped": 11,
+        "failed": 0,
+        "mock_calls": 44,
+        "files": 10,
+        "warnings": 0,
+        "execution_providers": [
+          "CPUExecutionProvider"
+        ],
+        "model_loads": 1
+      }
+    },
+    {
+      "python": "3.13.18",
+      "passed": 504,
+      "seconds": 3061.26,
+      "soak": {
+        "pages": 10,
+        "translated": 60,
+        "skipped": 11,
+        "failed": 0,
+        "mock_calls": 44,
+        "files": 10,
+        "warnings": 0,
+        "execution_providers": [
+          "CPUExecutionProvider"
+        ],
+        "model_loads": 1
+      }
+    },
+    {
+      "python": "3.14.11",
+      "passed": 504,
+      "seconds": 3075.47,
+      "soak": {
+        "pages": 10,
+        "translated": 60,
+        "skipped": 11,
+        "failed": 0,
+        "mock_calls": 44,
+        "files": 10,
+        "warnings": 0,
+        "execution_providers": [
+          "CPUExecutionProvider"
+        ],
+        "model_loads": 1
+      }
+    }
+  ],
+  "papers": {
+    "pages": 48,
+    "translated": 671,
+    "skipped": 363,
+    "files": 10,
+    "encoding": "o200k_base",
+    "scope": "loopback message content only, excluding chat wrappers",
+    "runs": {
+      "cold": {
+        "requests": 482,
+        "batch": 180,
+        "fallback": 302,
+        "cache_hits": 5,
+        "input": 228976,
+        "output": 78938,
+        "total": 307914
+      },
+      "warm": {
+        "requests": 0,
+        "batch": 0,
+        "fallback": 0,
+        "cache_hits": 487,
+        "input": 0,
+        "output": 0,
+        "total": 0
+      },
+      "bypass": {
+        "requests": 487,
+        "batch": 180,
+        "fallback": 307,
+        "cache_hits": 0,
+        "input": 230209,
+        "output": 79068,
+        "total": 309277
+      },
+      "compact": {
+        "requests": 487,
+        "batch": 180,
+        "fallback": 307,
+        "cache_hits": 0,
+        "input": 221023,
+        "output": 79068,
+        "total": 300091
+      }
+    },
+    "reference": "tokens-papers.json",
+    "identical_runs_text_pixels_and_summary": true
+  },
+  "repeated_pages": {
+    "style_recovery_identical_to_previous": true,
+    "automatic_terms_identical_to_previous": true,
+    "combined": "tokens-styles-terms.json"
+  },
+  "reader_serial": "reader-review.json",
+  "rich_text": [
+    {
+      "provider": "openai_compatible",
+      "mock_calls": 2,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "deepl",
+      "mock_calls": 7,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "anthropic",
+      "mock_calls": 2,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "azure_openai",
+      "mock_calls": 2,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "qwen_mt",
+      "mock_calls": 7,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "azure_mt",
+      "mock_calls": 7,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "tencent_mt",
+      "mock_calls": 7,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "google",
+      "mock_calls": 7,
+      "translated": 7,
+      "styled_phrases": 5
+    },
+    {
+      "provider": "bing",
+      "mock_calls": 7,
+      "translated": 7,
+      "styled_phrases": 5
+    }
+  ]
+}

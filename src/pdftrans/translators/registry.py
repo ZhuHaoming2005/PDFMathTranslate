@@ -1,0 +1,33 @@
+from dataclasses import asdict
+
+from pdftrans.config.models import ProviderProfile
+
+from .adapters.anthropic import AnthropicAdapter
+from .adapters.deepl import DeepLAdapter
+from .adapters.mt import AzureMTAdapter, BingAdapter, GoogleAdapter, TencentMTAdapter
+from .adapters.openai_compat import AzureOpenAIAdapter, OpenAICompatibleAdapter, QwenMTAdapter
+from .base import TranslatorAdapter
+from .presets import ENDPOINTS, PRESETS
+
+ADAPTERS: dict[str, TranslatorAdapter] = {
+    "openai_compatible": OpenAICompatibleAdapter(),
+    "deepl": DeepLAdapter(),
+    "anthropic": AnthropicAdapter(),
+    "azure_openai": AzureOpenAIAdapter(),
+    "qwen_mt": QwenMTAdapter(),
+    "azure_mt": AzureMTAdapter(),
+    "tencent_mt": TencentMTAdapter(),
+    "google": GoogleAdapter(),
+    "bing": BingAdapter(),
+}
+
+
+def provider_schema() -> dict:
+    return {
+        "schema": ProviderProfile.model_json_schema(),
+        "providers": [
+            {"id": key, "llm": adapter.llm, "endpoint": ENDPOINTS.get(key)}
+            for key, adapter in ADAPTERS.items()
+        ],
+        "presets": {name: asdict(preset) for name, preset in PRESETS.items()},
+    }

@@ -1,0 +1,36 @@
+name: Set up pdfTrans
+description: Recreate a locked development environment and optionally build the web UI
+inputs:
+  python:
+    description: CPython version
+    default: "3.14.11"
+  web:
+    description: Install the Node toolchain and build the UI
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v7
+      with:
+        version: "0.14.0"
+        enable-cache: true
+    - shell: bash
+      env:
+        UV_PYTHON: ${{ inputs.python }}
+      run: |
+        echo "UV_PYTHON=$UV_PYTHON" >> "$GITHUB_ENV"
+        uv sync --locked
+        uv run --locked python -VV
+    - if: inputs.web == 'true'
+      uses: actions/setup-node@v6
+      with:
+        node-version: "26.15.1"
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+    - if: inputs.web == 'true'
+      shell: bash
+      working-directory: web
+      run: |
+        npm install --global npm@12.2.3 --no-audit --no-fund
+        npm ci --no-audit --no-fund
+        npm run build

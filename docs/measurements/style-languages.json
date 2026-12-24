@@ -1,0 +1,61 @@
+{
+  "wheel_sha256": "d3c8d6d7bb0fa7e83ba6acdf806fb98ced972b8785cf4237564a1c59c2d4dcca",
+  "mock": "deepl",
+  "source": "styles.pdf",
+  "results": [
+    {
+      "lang_out": "zh-TW",
+      "phrase": "本次實驗中的能量",
+      "translated": 7,
+      "mock_calls": 7,
+      "matching_phrases": 5,
+      "styled_nonspace_glyphs": 40,
+      "search_rectangles": 5
+    },
+    {
+      "lang_out": "ja",
+      "phrase": "実験のエネルギー",
+      "translated": 7,
+      "mock_calls": 7,
+      "matching_phrases": 5,
+      "styled_nonspace_glyphs": 40,
+      "search_rectangles": 5
+    },
+    {
+      "lang_out": "ko",
+      "phrase": "실험 에너지",
+      "translated": 7,
+      "mock_calls": 7,
+      "matching_phrases": 5,
+      "styled_nonspace_glyphs": 25,
+      "search_rectangles": 9
+    },
+    {
+      "lang_out": "fr",
+      "phrase": "énergie mesurée",
+      "translated": 7,
+      "mock_calls": 7,
+      "matching_phrases": 5,
+      "styled_nonspace_glyphs": 70,
+      "search_rectangles": 5
+    },
+    {
+      "lang_out": "de",
+      "phrase": "gemessene Energie",
+      "translated": 7,
+      "mock_calls": 7,
+      "matching_phrases": 5,
+      "styled_nonspace_glyphs": 80,
+      "search_rectangles": 5
+    },
+    {
+      "lang_out": "ru",
+      "phrase": "измеренной энергии",
+      "translated": 7,
+      "mock_calls": 7,
+      "matching_phrases": 5,
+      "styled_nonspace_glyphs": 85,
+      "search_rectangles": 5
+    }
+  ]
+}

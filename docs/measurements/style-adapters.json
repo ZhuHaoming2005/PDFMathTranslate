@@ -1,0 +1,56 @@
+[
+  {
+    "provider": "openai_compatible",
+    "mock_calls": 2,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "deepl",
+    "mock_calls": 7,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "anthropic",
+    "mock_calls": 2,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "azure_openai",
+    "mock_calls": 2,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "qwen_mt",
+    "mock_calls": 7,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "azure_mt",
+    "mock_calls": 7,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "tencent_mt",
+    "mock_calls": 7,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "google",
+    "mock_calls": 7,
+    "translated": 7,
+    "styled_phrases": 5
+  },
+  {
+    "provider": "bing",
+    "mock_calls": 7,
+    "translated": 7,
+    "styled_phrases": 5
+  }
+]

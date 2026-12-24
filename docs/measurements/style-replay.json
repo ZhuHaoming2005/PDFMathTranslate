@@ -1,0 +1,116 @@
+{
+  "before_peak_RSS_KiB": 289924,
+  "after_peak_RSS_KiB": 238128,
+  "replayed_captures": [
+    {
+      "file": "chen12a",
+      "paragraphs": 62,
+      "hints": 30,
+      "supplemented": 10,
+      "glyphs": 470,
+      "lost": [],
+      "sha256": "7b90981f399cdd8b547c6b20054936af9bb229be2b6018b3a08122cd5407f6b7",
+      "before_seconds": 1.633,
+      "after_seconds": 2.642
+    },
+    {
+      "file": "desmedt12a",
+      "paragraphs": 53,
+      "hints": 30,
+      "supplemented": 18,
+      "glyphs": 1374,
+      "lost": [],
+      "sha256": "4f23fb4be3696db514b4ead6151050efe9202383186e42a47724e206091ba2eb",
+      "before_seconds": 2.581,
+      "after_seconds": 2.23
+    },
+    {
+      "file": "fortin12a",
+      "paragraphs": 43,
+      "hints": 18,
+      "supplemented": 11,
+      "glyphs": 712,
+      "lost": [],
+      "sha256": "d55d08f5618da361f47784028372ee31df34c3a8a92973b66cdf5cbcb3396601",
+      "before_seconds": 7.648,
+      "after_seconds": 3.07
+    },
+    {
+      "file": "gould12a",
+      "paragraphs": 49,
+      "hints": 34,
+      "supplemented": 11,
+      "glyphs": 567,
+      "lost": [],
+      "sha256": "8175f62b3939570f19cf7619687d635c432cf6c7b9e79dc1dca67827805b997c",
+      "before_seconds": 2.482,
+      "after_seconds": 0.813
+    },
+    {
+      "file": "lee12b",
+      "paragraphs": 98,
+      "hints": 27,
+      "supplemented": 5,
+      "glyphs": 1021,
+      "lost": [],
+      "sha256": "812ccc8e9e8cbc06a1171b7b163a4887f7162fb9ff38a1de38878a22d680bfcc",
+      "before_seconds": 3.271,
+      "after_seconds": 1.352
+    },
+    {
+      "file": "nickisch12a",
+      "paragraphs": 61,
+      "hints": 39,
+      "supplemented": 17,
+      "glyphs": 1487,
+      "lost": [],
+      "sha256": "409a38afef19c3ba1aaa4e8aa3493e9b8b8df8c2b502cfab46be8e7cc046298b",
+      "before_seconds": 3.818,
+      "after_seconds": 0.956
+    },
+    {
+      "file": "pedregosa11a",
+      "paragraphs": 101,
+      "hints": 50,
+      "supplemented": 0,
+      "glyphs": 22,
+      "lost": [],
+      "sha256": "daf8835fa0d175923dda99a4486821ece05df34d11aa4ad8e827c145ffac18b5",
+      "before_seconds": 1.518,
+      "after_seconds": 1.494
+    },
+    {
+      "file": "rieck12a",
+      "paragraphs": 95,
+      "hints": 33,
+      "supplemented": 9,
+      "glyphs": 1001,
+      "lost": [],
+      "sha256": "50e144cd374e60301cf1fdfe4c43586cb53053c8bee51f627e098886810d351c",
+      "before_seconds": 3.029,
+      "after_seconds": 1.132
+    },
+    {
+      "file": "verstraeten12a",
+      "paragraphs": 56,
+      "hints": 23,
+      "supplemented": 0,
+      "glyphs": 4,
+      "lost": [],
+      "sha256": "434c23a0d7e5dc8faf1e65c1fb30c853d3f1ac947e5127f94a42c696df4356ef",
+      "before_seconds": 3.882,
+      "after_seconds": 1.588
+    },
+    {
+      "file": "zeng12a",
+      "paragraphs": 53,
+      "hints": 32,
+      "supplemented": 16,
+      "glyphs": 644,
+      "lost": [],
+      "sha256": "ad857bc243402afd40caffce920e20eaeb4ed3035ad1b3dff40c69e0cc60d5a3",
+      "before_seconds": 3.37,
+      "after_seconds": 0.567
+    }
+  ]
+}

@@ -1,79 +1,114 @@
-name: Test and Build Python Package
-
+name: Test pdfTrans
 on:
-  push:
-    branches:
-      - '**'
-      - '!main'
-      - '!master'
   pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
   workflow_call:
-    inputs:
-      ref:
-        description: 'Git ref to checkout'
-        required: false
-        type: string
+
+permissions:
+  contents: read
 
 jobs:
-  build-and-test:
-    runs-on: ${{ matrix.runner }}
+  python:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
-        runner:
-          - ubuntu-latest
-          - ubuntu-24.04-arm
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15]
+        python: ["3.12", "3.13", "3.14.11"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
-      - name: checkout babeldoc metadata
-        uses: actions/checkout@v6
-        with:
-          repository: funstory-ai/BabelDOC
-          path: babeldoctemp1234567
-          token: ${{ secrets.GITHUB_TOKEN }}
-          sparse-checkout: babeldoc/assets/embedding_assets_metadata.py
-      - name: Cached Assets
-        id: cache-assets
-        uses: actions/cache@v4.2.2
-        with:
-          path: ~/.cache/babeldoc
-          key: test-1-babeldoc-assets-${{ hashFiles('babeldoctemp1234567/babeldoc/assets/embedding_assets_metadata.py') }}
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
         with:
-          ref: ${{ inputs.ref }}
-      - name: Setup uv with Python ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@ed21f2f24f8dd64503750218de024bcf64c7250a # v7.1.5
-        with:
-          python-version: ${{ matrix.python-version }}
-          enable-cache: true
-          cache-dependency-glob: "pyproject.toml"
-          activate-environment: true
-      - name: Install dependencies
+          python: ${{ matrix.python }}
+      - name: Check isolated imports, service contracts and command entry points
         run: |
-          uv sync
-
-      - name: Test - Unit Test
+          uv run --locked pdftrans --version
+          uv run --locked pdftrans run --help
+          uv run --locked pytest -q
+      - name: Warm up native dependencies
+        if: matrix.python == '3.14.11' || matrix.os == 'ubuntu-24.04'
+        run: uv run --locked pdftrans assets warmup
+      - name: Check native engine and collect actual providers
+        if: matrix.python == '3.14.11' || matrix.os == 'ubuntu-24.04'
+        shell: bash
         run: |
-          uv run pytest .
-
-      - name: Test - Translate a PDF file with plain text only
-        run: uv run pdf2zh_next ./test/file/translate.cli.plain.text.pdf --output ./test/file
-
-      - name: Test - Translate a PDF file figure
-        run: uv run pdf2zh_next ./test/file/translate.cli.text.with.figure.pdf --output ./test/file
-
-      # - name: Test - Translate a PDF file with unknown font
-      #   run:
-      #     pdf2zh_next ./test/file/translate.cli.font.unknown.pdf
-
-      - name: Test - Start GUI and exit
-        run: timeout 10 uv run pdf2zh_next --gui  || code=$?; if [[ $code -ne 124 && $code -ne 0 ]]; then exit $code; fi
-
-      - name: Build as a package
-        run: uv build
-
-      - name: Upload test results
-        uses: actions/upload-artifact@v5
+          uv run --locked pdftrans doctor | tee doctor.json
+          uv run --locked pytest -q --engine tests/babeldoc_bridge -k "not ocr_modes"
+      - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          name: test-results-${{ matrix.python-version }}-${{ matrix.runner }}
-          path: ./test/file/
+          name: providers-${{ matrix.os }}-${{ matrix.python }}
+          path: doctor.json
+          if-no-files-found: ignore
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+        with:
+          web: "true"
+      - name: Check the code and frontend
+        run: |
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+          uv run --locked pyright
+          npm --prefix web run format:check
+          npm --prefix web test
+      - name: Check native OCR, recovery and repeated execution
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr-eng
+          uv run --locked pdftrans assets warmup
+          uv run --locked pytest -q --engine tests/babeldoc_bridge -k ocr_modes
+          PDFTRANS_SOAK_REPORT=soak.json uv run --locked pytest -q --soak tests/integration -m soak
+          uv run --locked python scripts/check_offline.py "$RUNNER_TEMP/offline"
+      - name: Rebuild and install both wheels without Node
+        run: |
+          uv run --locked python scripts/check_dist.py --install "$RUNNER_TEMP/clean" --doctor --report installed.json
+          uv run --locked python scripts/check_platforms.py dist/*.whl --report platforms.json
+      - name: Verify styled PDF output across all adapters with local fixtures
+        run: '"$RUNNER_TEMP/clean/rebuilt/bin/python" -I scripts/check_rich_text.py rich-text.json'
+      - name: Exercise installed interfaces and measure PDF rendering
+        working-directory: web
+        env:
+          PDFTRANS_NODE_FREE: "1"
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          for kind in direct rebuilt; do
+            export PDFTRANS_PYTHON="$RUNNER_TEMP/clean/$kind/bin/python"
+            npm run e2e
+          done
+          PDFTRANS_LARGE=1 npm run e2e
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: measurements
+          path: |
+            platforms.json
+            installed.json
+            soak.json
+            rich-text.json
+            web/test-results/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: python-packages
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+      - name: Check the non-root runtime on an isolated network
+        run: |
+          docker build -t pdftrans:ci .
+          docker run --rm --network none pdftrans:ci --version
+          assets=$(find "$RUNNER_TEMP/offline" -name 'offline_assets_*.zip' -print -quit)
+          tar -cf - scripts/check_container.py tests/__init__.py tests/mock_server.py \
+            tests/fixtures/rich_text.py tests/fixtures/styles.pdf \
+            tests/fixtures/translate.cli.plain.text.pdf tests/fixtures/scan.pdf \
+            -C "$RUNNER_TEMP/offline" "$(basename "$assets")" |
+            docker run -i --rm --network none --entrypoint /usr/bin/tini pdftrans:ci \
+              -- sh -ec 'tar xf - && exec python -m scripts.check_container'

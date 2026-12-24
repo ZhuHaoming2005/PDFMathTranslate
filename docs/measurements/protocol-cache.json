@@ -1,0 +1,205 @@
+{
+  "wheel_sha256": "0ee093df89ea0456ec9a2ffbf74da2ff5319d69d97c1c57715dc89f55876539e",
+  "fixture": "styles.pdf",
+  "scope": "Single shared local cache, all nine provider configurations in sequence, then same sequence again. Strict mode. Automatic extraction on all three LLM protocols. Loopback only.",
+  "jobs": [
+    {
+      "provider": "openai_compatible",
+      "cold": {
+        "requests": 3,
+        "main": 2,
+        "term": 1,
+        "fallback": 0,
+        "cache_hits": 0
+      },
+      "glossary_entries": 1,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+      "pixels_144dpi_sha256": "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 3
+      }
+    },
+    {
+      "provider": "deepl",
+      "cold": {
+        "requests": 3,
+        "main": 3,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 4
+      },
+      "glossary_entries": 0,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "b35d89d2272303e337ef8794f7ce0f36a5c17e6b3b91eb129ed3b2ee48d0d8fa",
+      "pixels_144dpi_sha256": "39053c19a211003ea80a13d437c67150590d5e9a4ec1a85508dc16746ecc88ad",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 7
+      }
+    },
+    {
+      "provider": "anthropic",
+      "cold": {
+        "requests": 3,
+        "main": 2,
+        "term": 1,
+        "fallback": 0,
+        "cache_hits": 0
+      },
+      "glossary_entries": 1,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+      "pixels_144dpi_sha256": "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 3
+      }
+    },
+    {
+      "provider": "azure_openai",
+      "cold": {
+        "requests": 3,
+        "main": 2,
+        "term": 1,
+        "fallback": 0,
+        "cache_hits": 0
+      },
+      "glossary_entries": 1,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "6127937e622ee0af1018254e0b8e51111b652adb40a793f0caf456611ee89903",
+      "pixels_144dpi_sha256": "5cfa375edf7640b3563fe1e5bf43f1ce8ceb5aae1bf11c2bff2ac34070fb810d",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 3
+      }
+    },
+    {
+      "provider": "qwen_mt",
+      "cold": {
+        "requests": 3,
+        "main": 3,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 4
+      },
+      "glossary_entries": 0,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "b35d89d2272303e337ef8794f7ce0f36a5c17e6b3b91eb129ed3b2ee48d0d8fa",
+      "pixels_144dpi_sha256": "39053c19a211003ea80a13d437c67150590d5e9a4ec1a85508dc16746ecc88ad",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 7
+      }
+    },
+    {
+      "provider": "azure_mt",
+      "cold": {
+        "requests": 3,
+        "main": 3,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 4
+      },
+      "glossary_entries": 0,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "b35d89d2272303e337ef8794f7ce0f36a5c17e6b3b91eb129ed3b2ee48d0d8fa",
+      "pixels_144dpi_sha256": "39053c19a211003ea80a13d437c67150590d5e9a4ec1a85508dc16746ecc88ad",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 7
+      }
+    },
+    {
+      "provider": "tencent_mt",
+      "cold": {
+        "requests": 3,
+        "main": 3,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 4
+      },
+      "glossary_entries": 0,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "b35d89d2272303e337ef8794f7ce0f36a5c17e6b3b91eb129ed3b2ee48d0d8fa",
+      "pixels_144dpi_sha256": "39053c19a211003ea80a13d437c67150590d5e9a4ec1a85508dc16746ecc88ad",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 7
+      }
+    },
+    {
+      "provider": "google",
+      "cold": {
+        "requests": 3,
+        "main": 3,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 4
+      },
+      "glossary_entries": 0,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "b35d89d2272303e337ef8794f7ce0f36a5c17e6b3b91eb129ed3b2ee48d0d8fa",
+      "pixels_144dpi_sha256": "39053c19a211003ea80a13d437c67150590d5e9a4ec1a85508dc16746ecc88ad",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 7
+      }
+    },
+    {
+      "provider": "bing",
+      "cold": {
+        "requests": 3,
+        "main": 3,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 4
+      },
+      "glossary_entries": 0,
+      "styled_phrases": 5,
+      "translated": 7,
+      "text_sha256": "b35d89d2272303e337ef8794f7ce0f36a5c17e6b3b91eb129ed3b2ee48d0d8fa",
+      "pixels_144dpi_sha256": "39053c19a211003ea80a13d437c67150590d5e9a4ec1a85508dc16746ecc88ad",
+      "warm": {
+        "requests": 0,
+        "main": 0,
+        "term": 0,
+        "fallback": 0,
+        "cache_hits": 7
+      }
+    }
+  ]
+}

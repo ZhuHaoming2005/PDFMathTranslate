@@ -1,0 +1,427 @@
+import asyncio
+import io
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pdftrans.config.models import AppConfig, Defaults, ProviderProfile, ServerSettings
+from pdftrans.config.store import ProfileManager
+from pdftrans.engine.models import Artifact, JobWarning, Result
+from pdftrans.server.app import create_app
+from pdftrans.server.auth import Auth, Guard
+from pdftrans.server.deps import Container
+from tests.conftest import PLAIN
+
+API = "/api/v1"
+PAYLOAD = PLAIN.read_bytes()
+PDF = ("test.pdf", PAYLOAD, "application/pdf")
+ORIGIN = "http://127.0.0.1"
+LOCAL = ("127.0.0.1", 12345)
+
+
+def services(tmp_path, **settings):
+    config = AppConfig(
+        app=ServerSettings(**settings),
+        defaults=Defaults(profile="a"),
+        profiles={"a": ProviderProfile(preset="deepseek", api_key_env="FIXTURE_KEY")},
+    )
+    return Container(
+        ProfileManager(tmp_path / "config.toml", config),
+        workspace=tmp_path / "jobs",
+        cache=tmp_path / "cache.db",
+        dispatch=False,
+    )
+
+
+@pytest.fixture
+def local(tmp_path):
+    container = services(tmp_path)
+    with TestClient(create_app(container), base_url=ORIGIN, client=LOCAL) as client:
+        yield client, container.manager
+
+
+def submit(client, **kwargs):
+    return client.post(API + "/jobs", files={"file": PDF}, **kwargs)
+
+
+def staged(manager, job_id):
+    directory = manager.workspace.paths(job_id).staging
+    directory.mkdir(parents=True)
+    (directory / "mono.pdf").write_bytes(PAYLOAD)
+    (directory / "debug.log").write_text("never served")
+    return Result(
+        status="completed",
+        manifest=[Artifact(kind="mono", filename="mono.pdf", size=len(PAYLOAD), pages=1)],
+    )
+
+
+def test_multipart_idempotency_and_rejection(local):
+    client, manager = local
+    headers = {"Idempotency-Key": "abc"}
+    first = submit(client, headers=headers)
+    assert first.status_code == 202, first.text
+    job_id = first.json()["id"]
+    same = submit(client, headers=headers, data={"options": '{"lang_out":"zh_CN","profile":"a"}'})
+    assert same.json()["id"] == job_id
+    assert submit(client, headers=headers, data={"options": '{"lang_out":"fr"}'}).status_code == 409
+    assert (
+        client.post(
+            API + "/jobs",
+            headers=headers,
+            files={"file": PDF, "glossary": ("a.csv", b"source,target\na,b")},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            API + "/jobs", headers=headers, files={"file": ("x.pdf", PAYLOAD + b"x")}
+        ).status_code
+        == 409
+    )
+    assert client.post(API + "/jobs", files=[("file", PDF), ("file", PDF)]).status_code == 422
+    assert client.post(API + "/jobs", files={"file": ("x.pdf", b"not pdf")}).status_code == 422
+    for value in ("{", '{"endpoint":"example"}', '{"profile":"missing"}', "[]", '{"pages":"0"}'):
+        assert submit(client, data={"options": value}).status_code == 422
+    assert len(manager.db.jobs()) == 1
+    assert len(list((manager.workspace.root / "inputs").iterdir())) == 1
+
+
+@pytest.mark.parametrize(("length", "status"), [("bad", 400), ("-1", 400), ("999999999", 413)])
+def test_invalid_upload_length_is_reported_before_submission(local, length, status):
+    client, manager = local
+    result = submit(client, headers={"Content-Length": length})
+    assert result.status_code == status
+    assert not manager.db.jobs()
+
+
+def test_idempotency_uses_the_same_page_selection_after_normalization(local):
+    client, manager = local
+    headers = {"Idempotency-Key": "pages"}
+    first = submit(client, headers=headers, data={"options": '{"pages":"3, 1-2, 3, 7-9,8"}'})
+    same = submit(client, headers=headers, data={"options": '{"pages":"1-3,7-9"}'})
+    assert same.json()["id"] == first.json()["id"]
+    assert len(manager.db.jobs()) == 1
+    assert submit(client, headers=headers, data={"options": '{"pages":"1-9"}'}).status_code == 409
+
+
+def test_sse_snapshot_replay_and_retry(local):
+    client, manager = local
+    data = submit(client).json()
+    route = API + "/jobs/" + data["id"]
+    assert client.post(route + "/cancel").json()["status"] == "cancelled"
+    res = client.get(route + "/events")
+    assert res.headers["content-type"].startswith("text/event-stream")
+    assert res.text.count("id: ") == 1 and "id: 2" in res.text and "cancelled" in res.text
+    resume = client.get(route + "/events", headers={"Last-Event-ID": "0"})
+    assert "id: 1" in resume.text and "id: 2" in resume.text
+    resume = client.get(route + "/events", headers={"Last-Event-ID": "1"})
+    assert "id: 1" not in resume.text and "id: 2" in resume.text
+    assert client.get(API + "/jobs/missing/events").status_code == 404
+    retry = client.post(route + "/retry").json()
+    assert retry["id"] != data["id"] and retry["retry_of"] == data["id"]
+    original = manager.workspace.inputs(data["id"]) / "source.pdf"
+    copied = manager.workspace.inputs(retry["id"]) / "source.pdf"
+    assert not original.samefile(copied) and original.read_bytes() == copied.read_bytes()
+    assert client.post(API + "/jobs/" + retry["id"] + "/retry").status_code == 409
+
+
+def test_retry_replays_one_committed_command_even_if_its_source_has_expired(local):
+    client, manager = local
+    headers = {"Idempotency-Key": "retry-1"}
+    original = manager.cancel(submit(client).json()["id"])
+    same_pdf = manager.cancel(submit(client).json()["id"])
+    command = API + f"/jobs/{original.id}/retry"
+    assert client.post(command, headers={"Idempotency-Key": " "}).status_code == 422
+    first = client.post(command, headers=headers)
+    assert first.status_code == 202
+    assert first.json()["retry_of"] == original.id
+    assert client.post(command, headers=headers).json()["id"] == first.json()["id"]
+    assert submit(client, headers=headers).status_code == 409
+    assert client.post(API + f"/jobs/{same_pdf.id}/retry", headers=headers).status_code == 409
+    manager._change(original, expires_at=0.0)
+    manager.collect()
+    assert manager.db.get(original.id).expired
+    assert client.post(command, headers=headers).json()["id"] == first.json()["id"]
+    assert client.post(command).status_code == 410
+    assert len(manager.db.jobs()) == 3
+
+
+def test_lease_range_and_batch_archive(local):
+    client, manager = local
+    job_id = submit(client, data={"batch_id": "papers"}).json()["id"]
+    running = manager._change(manager.db.get(job_id), status="running")
+    result = staged(manager, job_id)
+    route = API + "/jobs/" + job_id + "/artifacts/"
+    assert client.get(route + "mono").status_code == 404
+    assert client.get(route + "source").status_code == 404
+    manager._finish(running, result)
+    assert client.get(route + "debug.log").status_code == 404
+    assert not (manager.workspace.artifacts(job_id) / "debug.log").exists()
+    for kind in ("source", "mono"):
+        res = client.get(route + kind, headers={"Range": "bytes=0-15"})
+        assert res.status_code == 206 and res.content == PAYLOAD[:16]
+        assert res.headers["content-range"] == f"bytes 0-15/{len(PAYLOAD)}"
+        assert client.head(route + kind).headers["accept-ranges"] == "bytes"
+        assert client.get(route + kind, headers={"Range": "bytes=99999999-"}).status_code == 416
+    with zipfile.ZipFile(
+        io.BytesIO(client.get(API + "/batches/papers/archive").content)
+    ) as archive:
+        assert len(archive.namelist()) == 1 and archive.read(archive.namelist()[0]) == PAYLOAD
+    manager._change(manager.db.get(job_id), expires_at=1.0)
+    manager.collect()
+    assert not manager.db.get(job_id).expired
+    assert client.get(API + "/batches/papers").json()["available"] == 1
+    manager.workspace._expiry.clear()
+    assert client.get(API + "/batches/papers").json()["available"] == 0
+    assert client.get(API + "/batches/papers/archive").status_code == 404
+    manager.collect()
+    assert manager.db.get(job_id).expired
+    assert client.get(route + "mono").status_code == 410
+    assert not manager.workspace.inputs(job_id).exists()
+
+
+def test_archive_disconnect_before_body_closes_the_temporary_file(local, monkeypatch):
+    from pdftrans.server.routes import jobs
+
+    client, manager = local
+    job_id = submit(client, data={"batch_id": "papers"}).json()["id"]
+    running = manager._change(manager.db.get(job_id), status="running")
+    manager._finish(running, staged(manager, job_id))
+    stream = io.BytesIO()
+    monkeypatch.setattr(jobs.tempfile, "TemporaryFile", lambda: stream)
+    response = jobs.archive("papers", client.app.state.container)
+
+    async def disconnected(event):
+        assert event["type"] == "http.response.start"
+        raise RuntimeError("disconnected")
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+    with pytest.raises(RuntimeError, match="disconnected"):
+        asyncio.run(response(scope, None, disconnected))
+    assert stream.closed
+
+
+def test_full_batch_summary_across_pages_includes_failed_and_retried_usage(local):
+    client, manager = local
+    base = API + "/batches/papers"
+    assert client.get(base).status_code == 404
+    assert client.get(base + "/archive").status_code == 404
+    original = submit(client, data={"batch_id": "papers"}).json()["id"]
+    result = staged(manager, original)
+    result.usage.main.total_tokens = 12
+    result.usage.term.calls = 1
+    result.usage.cache_hits = 4
+    result.warnings.append(JobWarning(code="term_extraction_failed"))
+    manager._finish(manager._change(manager.db.get(original), status="running"), result)
+    failed = submit(client, data={"batch_id": "papers"}).json()["id"]
+    result = Result(status="failed", error="401")
+    result.usage.retry.total_tokens = 6
+    result.usage.unknown_usage = 1
+    manager._finish(manager._change(manager.db.get(failed), status="running"), result)
+    manager.retry(failed)
+    config = manager.profiles.config.job_options()
+    for i in range(99):
+        manager.submit(io.BytesIO(b"%PDF-1.7"), f"{i}.pdf", config, batch_id="papers")
+    submit(client, data={"batch_id": "separate"})
+    assert len(client.get(API + "/jobs?batch_id=papers").json()) == 100
+    batch = client.get(base).json()
+    assert batch["total"] == 102
+    assert batch["statuses"] == {"queued": 100, "completed": 1, "failed": 1}
+    assert batch["available"] == batch["with_warnings"] == 1
+    assert batch["usage"]["main"]["total_tokens"] == 12
+    assert batch["usage"]["term"]["calls"] == 1
+    assert batch["usage"]["retry"]["total_tokens"] == 6
+    assert batch["usage"]["cache_hits"] == 4
+    assert batch["usage"]["unknown_usage"] == 1
+    assert len(manager.db.jobs(status="failed", batch_id="papers")) == 1
+    assert client.get(base + "/archive").status_code == 200
+
+
+def test_history_cursor_stays_stable_while_jobs_arrive(local):
+    client, manager = local
+    older = [submit(client, data={"batch_id": "history"}).json()["id"] for _ in range(6)]
+    first = client.get(API + "/jobs?limit=3").json()
+    assert [job["id"] for job in first] == older[::-1][:3]
+    submit(client)
+    second = client.get(
+        API + "/jobs", params={"limit": 3, "before_id": first[-1]["id"], "batch_id": "history"}
+    ).json()
+    assert [job["id"] for job in second] == older[::-1][3:]
+    assert manager.db.jobs(before_id=second[-1]["id"]) == []
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.8", "server.local"])
+def test_non_loopback_requires_shared_and_token(host, monkeypatch):
+    monkeypatch.setenv("TEAM_TOKEN", "member")
+    with pytest.raises(ValueError):
+        Auth(ServerSettings(host=host, member_token_env="TEAM_TOKEN"))
+    with pytest.raises(ValueError):
+        Auth(ServerSettings(host=host, shared=True))
+    Auth(ServerSettings(host=host, shared=True, member_token_env="TEAM_TOKEN"))
+
+
+def test_shared_auth_roles_and_redaction(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "admin-test")
+    monkeypatch.setenv("MEMBER_TOKEN", "member-test")
+    monkeypatch.setenv("FIXTURE_KEY", "sensitive")
+    container = services(
+        tmp_path,
+        host="0.0.0.0",
+        shared=True,
+        member_token_env="MEMBER_TOKEN",
+        admin_token_env="ADMIN_TOKEN",
+    )
+    app = create_app(container)
+    member = {"Authorization": "Bearer member-test"}
+    admin = {"Authorization": "Bearer admin-test"}
+    with TestClient(app, base_url="http://team.local", client=("192.168.1.2", 1000)) as client:
+        for suffix in ("/jobs", "/profiles", "/jobs/x/artifacts/mono", "/jobs/x/events", "/cache"):
+            assert client.get(API + suffix).status_code == 401
+        assert client.get(API + "/jobs", headers=admin).status_code == 401
+        created = submit(client, headers=member)
+        assert created.status_code == 202
+        job_url = API + "/jobs/" + created.json()["id"]
+        assert client.get(job_url, headers=member).status_code == 200
+        for verb in ("cancel", "retry"):
+            assert client.post(job_url + "/" + verb, headers=member).status_code == 403
+        assert client.get(job_url, headers=member).json()["status"] == "queued"
+        listed = client.get(API + "/profiles", headers=member)
+        assert listed.json()["a"]["has_api_key"]
+        assert not any(s in listed.text for s in ["FIXTURE_KEY", "sensitive", "api_key_env"])
+        assert client.post(API + "/cache/clear", headers=member).status_code == 403
+        assert (
+            client.put(
+                API + "/profiles/b", headers=member, json={"profile": {"preset": "openai"}}
+            ).status_code
+            == 403
+        )
+        assert client.delete(API + "/profiles/a", headers=member).status_code == 403
+        assert client.post(API + "/profiles/a/test", headers=member).status_code == 403
+        assert (
+            submit(
+                client, headers=member, data={"options": '{"api_key_env":"FIXTURE_KEY"}'}
+            ).status_code
+            == 422
+        )
+        assert "sensitive" not in client.get(API + "/jobs", headers=member).text
+    with TestClient(create_app(container), base_url=ORIGIN, client=LOCAL, headers=admin) as client:
+        assert client.post(job_url + "/cancel").json()["status"] == "cancelled"
+        assert client.post(job_url + "/retry").status_code == 202
+        path = API + "/profiles/a"
+        change = {
+            "profile": {"endpoint": "https://example.org", "model": "updated"},
+            "key": {"action": "keep"},
+        }
+        updated = client.put(path, json=change)
+        assert updated.status_code == 200 and updated.json()["has_api_key"]
+        assert (
+            "FIXTURE_KEY" not in updated.text
+            and "sensitive" not in container.profiles.path.read_text()
+        )
+        change["key"] = {"action": "replace", "api_key_env": "********"}
+        assert client.put(path, json=change).status_code == 422
+        change["key"] = {"action": "clear"}
+        assert not client.put(path, json=change).json()["has_api_key"]
+        change["profile"]["api_key"] = "sensitive"
+        response = client.put(path, json=change)
+        assert response.status_code == 422 and "sensitive" not in response.text
+
+
+def test_cookie_origin_and_csrf(local):
+    client, _ = local
+    path = API + "/session"
+    assert client.post(path, json={"token": ""}).status_code == 403
+    assert client.post(path, headers={"Origin": "https://other"}, json={}).status_code == 403
+    result = client.post(path, headers={"Origin": ORIGIN}, json={})
+    assert result.status_code == 200
+    assert (
+        "httponly" in result.headers["set-cookie"].lower()
+        and "samesite=strict" in result.headers["set-cookie"].lower()
+    )
+    csrf = {"X-CSRF-Token": result.json()["csrf"]}
+    assert submit(client).status_code == 403
+    assert submit(client, headers={"Origin": ORIGIN}).status_code == 403
+    assert submit(client, headers={"Origin": "https://other", **csrf}).status_code == 403
+    assert submit(client, headers={"Origin": ORIGIN, **csrf}).status_code == 202
+    assert client.delete(path, headers={"Origin": ORIGIN, **csrf}).status_code == 204
+
+
+def test_sse_write_timeout():
+    async def app(scope, receive, send):
+        await send({"type": "http.response.body", "body": b"data: ok\n\n"})
+
+    async def never(_):
+        await asyncio.Event().wait()
+
+    guard = Guard(app, Auth(ServerSettings()), 1024, write_timeout=0.02)
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/v1/jobs/x/events",
+        "scheme": "http",
+        "client": LOCAL,
+        "headers": [(b"host", b"127.0.0.1")],
+        "query_string": b"",
+    }
+    with pytest.raises(OSError, match="SSE write timeout"):
+        asyncio.run(guard(scope, None, never))
+
+
+@pytest.mark.parametrize(
+    ("payload", "status"),
+    [({"cache_epoch": 7}, 200), ({"error": "operation_failed"}, 503), ({}, 503), (None, 503)],
+)
+def test_clear_requires_worker_acknowledgement(local, monkeypatch, payload, status):
+    import threading
+
+    from pdftrans.runtime.worker_pool import Message
+
+    client, manager = local
+    manager.worker.ready = True
+
+    def send(name, request_id, **options):
+        assert name == "clear"
+        if payload is None:
+            raise BrokenPipeError
+
+        def respond():
+            with manager._lock:
+                manager._message(
+                    Message(manager.worker.generation, "reply", request_id, data=payload)
+                )
+
+        threading.Thread(target=respond).start()
+
+    monkeypatch.setattr(manager.worker, "send", send)
+    res = client.post(API + "/cache/clear")
+    assert res.status_code == status
+    assert not manager._calls
+    if status == 200:
+        assert res.json() == payload
+    else:
+        assert res.json()["detail"] in {"operation_failed", "worker_lost"}
+
+
+def test_personal_admin_login_can_end_the_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_TOKEN", "local-credential")
+    container = services(tmp_path, admin_token_env="LOCAL_TOKEN")
+    with TestClient(create_app(container), base_url=ORIGIN, client=LOCAL) as client:
+        session = API + "/session"
+        assert client.get(session).status_code == 401
+        assert (
+            client.post(session, headers={"Origin": ORIGIN}, json={"token": "wrong"}).status_code
+            == 401
+        )
+        who = client.post(
+            session, headers={"Origin": ORIGIN}, json={"token": "local-credential"}
+        ).json()
+        assert who["role"] == "admin" and who["requires_login"] and not who["shared"]
+        assert client.get(API + "/jobs").status_code == 200
+        assert (
+            client.delete(
+                session, headers={"Origin": ORIGIN, "X-CSRF-Token": who["csrf"]}
+            ).status_code
+            == 204
+        )
+        assert client.get(API + "/jobs").status_code == 401

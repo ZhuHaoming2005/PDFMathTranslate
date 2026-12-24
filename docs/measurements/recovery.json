@@ -1,0 +1,18 @@
+{
+  "expired": 10000,
+  "retained": 20,
+  "full": {
+    "retained": 20,
+    "seconds": 0.934986,
+    "rss_before": 34332672,
+    "rss_after": 172498944,
+    "peak_rss_increase": 135483392
+  },
+  "indexed": {
+    "retained": 20,
+    "seconds": 0.001266,
+    "rss_before": 35024896,
+    "rss_after": 35430400,
+    "peak_rss_increase": 0
+  }
+}

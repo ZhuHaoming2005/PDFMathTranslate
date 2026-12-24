@@ -1,0 +1,216 @@
+"""Run the installed entry point from outside the project, with local mock billing only."""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+
+import httpx
+import pytest
+
+from pdftrans.cli.client import client, remote_error
+from tests.conftest import PLAIN
+
+CLI = [sys.executable, "-m", "pdftrans"]
+
+
+def invoke(cwd, *args, code=0):
+    process = subprocess.run(
+        [*CLI, *args],
+        cwd=cwd,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        timeout=125,
+        env={**os.environ, "NO_COLOR": "1", "COLUMNS": "150"},
+    )
+    output = process.stdout + process.stderr
+    assert process.returncode == code, output
+    assert "Traceback" not in output
+    return output
+
+
+def test_cli_config_and_no_implicit_probe(tmp_path, backend):
+    scenario, url = backend
+    file = tmp_path / "choice.toml"
+    invoke(
+        tmp_path,
+        "profile",
+        "set",
+        "local",
+        "--endpoint",
+        url,
+        "--model",
+        "test",
+        "--retry-limit",
+        "0",
+        "--retry-budget-sec",
+        "15",
+        "--quota-group",
+        "demo",
+        "-c",
+        file,
+    )
+    import tomllib
+
+    stored = tomllib.loads(file.read_text())["profiles"]["local"]
+    assert (stored["retry_limit"], stored["retry_budget_sec"], stored["quota_group"]) == (
+        0,
+        15,
+        "demo",
+    )
+    assert url in invoke(tmp_path, "profile", "list", "-c", file)
+    assert not scenario.calls
+    assert '"error": null' in invoke(tmp_path, "profile", "test", "local", "-c", file)
+    assert len(scenario.calls) == 1
+    invoke(tmp_path, "profile", "delete", "local", "-c", file)
+    message = invoke(tmp_path, "run", PLAIN, "-c", file, code=2)
+    assert "Choose a configured profile" in message
+
+
+def test_remote_errors_are_bounded(tmp_path):
+    for url in (
+        "file:///tmp",
+        "http://key@localhost",
+        "http://local/?token=secret",
+        "http://local/?",
+        "http://local/#",
+    ):
+        with pytest.raises(ValueError), client(url):
+            pass
+    response = httpx.Response(
+        401,
+        request=httpx.Request("GET", "https://example.org"),
+        json={"detail": "authentication_required", "body": "sensitive"},
+    )
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        response.raise_for_status()
+    assert remote_error(error.value) == "Service returned HTTP 401 (authentication_required)"
+    streamed = httpx.Response(
+        410,
+        request=httpx.Request("GET", "http://fixture/artifacts/dual"),
+        stream=httpx.ByteStream(b"file no longer available"),
+    )
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        streamed.raise_for_status()
+    streamed.close()
+    assert remote_error(error.value) == "Service returned HTTP 410"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        where = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        assert "Could not reach" in invoke(tmp_path, "cache", "stats", "--server", where, code=2)
+
+
+@pytest.mark.soak
+def test_local_multifile_and_partial_exit(tmp_path, backend):
+    scenario, url = backend
+    settings = tmp_path / "settings.toml"
+    invoke(
+        tmp_path, "profile", "set", "local", "--endpoint", url, "--model", "test", "-c", settings
+    )
+    out = tmp_path / "results"
+    report = invoke(
+        tmp_path,
+        "run",
+        PLAIN,
+        tmp_path / "missing.pdf",
+        PLAIN,
+        "-o",
+        out,
+        "--mode",
+        "mono",
+        "--strict",
+        "--no-cache",
+        "-c",
+        settings,
+        code=1,
+    )
+    assert report.count("completed") == 2 and "File not found" in report
+    assert {f.name for f in out.iterdir()} == {PLAIN.stem + ".mono.pdf", PLAIN.stem + "-1.mono.pdf"}
+    assert scenario.calls and not list(tmp_path.rglob("state.db"))
+    scenario.mode = "partial"
+    report = invoke(
+        tmp_path, "run", PLAIN, "-o", out, "--mode", "mono", "--no-cache", "-c", settings, code=1
+    )
+    assert "partial_failure" in report and (out / (PLAIN.stem + "-2.mono.pdf")).is_file()
+
+
+@contextmanager
+def remote_service(tmp_path, url, monkeypatch):
+    config = tmp_path / "settings.toml"
+    workspace = tmp_path / "queue"
+    invoke(tmp_path, "profile", "set", "local", "--endpoint", url, "--model", "test", "-c", config)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("PDFTRANS_TOKEN", "demo-member")
+    process = subprocess.Popen(
+        [
+            *CLI,
+            "serve",
+            "--shared",
+            "--member-token-env",
+            "PDFTRANS_TOKEN",
+            "--port",
+            str(port),
+            "--workspace",
+            workspace,
+            "-c",
+            config,
+        ],
+        cwd=tmp_path,
+        stdout=subprocess.DEVNULL,
+    )
+    try:
+        with client(server) as api:
+            until = time.monotonic() + 75
+            while time.monotonic() < until:
+                assert process.poll() is None
+                try:
+                    if api.get("system").raise_for_status().json()["worker"]["ready"]:
+                        break
+                except httpx.ConnectError:
+                    pass
+                time.sleep(0.1)
+            else:
+                raise AssertionError("Server startup timeout")
+            yield server, api
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise
+
+
+@pytest.mark.soak
+def test_cli_submit_and_download_through_authenticated_queue(tmp_path, backend, monkeypatch):
+    scenario, url = backend
+    with remote_service(tmp_path, url, monkeypatch) as (server, api):
+        out = tmp_path / "out"
+        report = invoke(
+            tmp_path, "run", PLAIN, "--server", server, "-o", out, "--strict", "--no-cache"
+        )
+        assert url in report and "completed" in report and scenario.calls
+        jobs = api.get("jobs").raise_for_status().json()
+        assert len(jobs) == 1 and len(jobs[0]["manifest"]) == 2
+        root = tmp_path / "queue/artifacts" / jobs[0]["id"] / "1"
+        for item in jobs[0]["manifest"]:
+            assert (out / (PLAIN.stem + "." + item["filename"])).read_bytes() == (
+                root / item["filename"]
+            ).read_bytes()
+        assert "403" in invoke(tmp_path, "cache", "clear", "--server", server, code=2)
+
+
+def test_invalid_remote_token_not_in_errors(tmp_path, monkeypatch):
+    token = "invalid-token-value "
+    monkeypatch.setenv("PDFTRANS_TOKEN", token)
+    output = invoke(tmp_path, "cache", "stats", "--server", "http://127.0.0.1:7860", code=2)
+    assert "Invalid PDFTRANS_TOKEN" in output
+    assert token.strip() not in output

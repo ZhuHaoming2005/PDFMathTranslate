@@ -1,0 +1,449 @@
+import { readFileSync } from "node:fs";
+import { test, expect } from "@playwright/test";
+import { resolve } from "node:path";
+
+const fixture = (name: string) => resolve("../tests/fixtures", name);
+test("first use, submit, native SSE, PDF preview, download, mobile, cache", async ({
+  page,
+  request,
+}, info) => {
+  const errors: string[] = [];
+  const requests: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("request", (r) => requests.push(r.url()));
+  page.on("console", (e) => {
+    if (e.type() === "error") console.log(e.text());
+  });
+  const url = (await (await request.get("/fixture")).json()).endpoint;
+  await page.goto("/tools/pdf/");
+  await expect(page.getByRole("heading", { name: "文档翻译" })).toBeVisible();
+  expect(requests.some((url) => url.endsWith("/providers"))).toBe(false);
+  await page.screenshot({ path: info.outputPath("initial.png"), fullPage: true });
+  await page.getByRole("button", { name: "添加服务" }).first().click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("服务名称").fill("local");
+  await editor.getByLabel("服务预设").selectOption("");
+  await editor.getByLabel("端点地址").fill(url);
+  await editor.locator("[name=model]").fill("test");
+  await editor.getByRole("button", { name: "保存" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator(".endpoint")).toContainText(url);
+  await page.screenshot({ path: info.outputPath("configured.png"), fullPage: true });
+  await page.getByTestId("pdf-input").setInputFiles(fixture("academic.pdf"));
+  await page.getByRole("button", { name: "更多设置" }).click();
+  await page.getByLabel("页码范围").fill("1,3");
+  await page.getByLabel("仅输出选中页").check();
+  await page.getByRole("button", { name: "开始翻译" }).click();
+  const row = page.locator(".job").first();
+  await expect(row).toHaveAttribute("data-status", "completed", { timeout: 95000 });
+  expect(requests.some((url) => url.endsWith("/events"))).toBe(true);
+  await page.getByRole("button", { name: "更多设置" }).click();
+  await page.screenshot({ path: info.outputPath("completed.png"), fullPage: true });
+  await row.getByRole("button", { name: "任务详情" }).click();
+  await expect(page.getByText("用量明细")).toBeVisible();
+  await page.keyboard.press("Escape");
+  const downloading = page.waitForEvent("download");
+  await row.getByRole("link", { name: "仅译文" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toContain(".mono.pdf");
+  expect(await download.failure()).toBeNull();
+  await row.getByRole("button", { name: "阅读" }).click();
+  await expect(page.locator(".pane")).toHaveCount(2);
+  await expect(page.locator("canvas[data-rendered=true]").first()).toBeVisible({ timeout: 20000 });
+  await expect(page.locator(".pane").nth(1).locator("canvas[data-rendered=true]").first()).toBeVisible({
+    timeout: 20000,
+  });
+  await page.screenshot({ path: info.outputPath("compare.png") });
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect
+    .poll(() =>
+      page
+        .locator(".pane")
+        .nth(1)
+        .evaluate((e) => e.scrollTop),
+    )
+    .toBeGreaterThan(200);
+  const number = page.getByRole("textbox", { name: "当前页码" });
+  await expect(number).toHaveValue("2");
+  await page.getByRole("dialog").getByRole("button", { name: "原文", exact: true }).click();
+  await expect(number).toHaveValue("3");
+  await page.getByRole("dialog").getByRole("button", { name: "双语对照" }).click();
+  await expect(number).toHaveValue("2");
+  await expect(page.locator(".pane")).toHaveCount(1);
+  await expect(page.locator("canvas[data-rendered=true]").first()).toBeVisible({ timeout: 20000 });
+  await page.getByRole("button", { name: "放大" }).click();
+  await expect(number).toHaveValue("2");
+  await number.fill("1");
+  await number.press("Enter");
+  await expect(number).toHaveValue("1");
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(page.locator("canvas")).toHaveCount(0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.screenshot({ path: info.outputPath("mobile.png"), fullPage: true });
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Translate documents" })).toBeVisible();
+  await page.getByRole("button", { name: "Cache", exact: true }).click();
+  await expect(page.getByText("Entries", { exact: true })).toBeVisible();
+  expect(requests.filter((url) => url.startsWith("http") && !url.includes("127.0.0.1"))).toEqual([]);
+  expect(requests.some((url) => url.includes("pdf.worker"))).toBe(true);
+  expect(requests.filter((url) => url.endsWith("/providers"))).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+for (const layout of ["side_by_side", "alternating"]) {
+  test("compare dual-only selected pages on mobile, " + layout, async ({ request, page }, info) => {
+    const endpoint = (await (await request.get("/fixture")).json()).endpoint;
+    const base = "/tools/pdf/api/v1/";
+    const profile = await request.put(base + "profiles/reader", {
+      data: { profile: { endpoint, model: "test" }, key: { action: "clear" } },
+    });
+    expect(profile.ok()).toBe(true);
+    const filename = layout + ".pdf";
+    const response = await request.post(base + "jobs", {
+      multipart: {
+        file: {
+          name: filename,
+          mimeType: "application/pdf",
+          buffer: readFileSync(fixture("academic.pdf")),
+        },
+        options: JSON.stringify({
+          profile: "reader",
+          pages: "1,3",
+          only_selected: true,
+          output: "dual",
+          dual_layout: layout,
+          translation_first: false,
+          strict: true,
+        }),
+      },
+    });
+    expect(response.ok()).toBe(true);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/tools/pdf/");
+    const row = page.locator(".job").filter({ hasText: filename });
+    await expect(row).toHaveAttribute("data-status", "completed", { timeout: 95000 });
+    await row.getByRole("button", { name: "阅读" }).click();
+    const panes = page.locator(".pane");
+    await expect(panes).toHaveCount(2);
+    const number = page.getByRole("textbox", { name: "当前页码" });
+    await expect(number).toHaveValue("1");
+    await expect(panes.nth(1).locator("canvas[data-rendered=true]").first()).toBeVisible({
+      timeout: 15000,
+    });
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(number).toHaveValue("2");
+    await expect(panes.first().locator("[data-page='3'] canvas[data-rendered=true]")).toBeInViewport();
+    const translatedPage = layout === "alternating" ? 4 : 2;
+    await expect(
+      panes.nth(1).locator("[data-page='" + translatedPage + "'] canvas[data-rendered=true]"),
+    ).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("mobile-" + layout + ".png") });
+    await page.getByRole("dialog").getByRole("button", { name: "双语对照" }).click();
+    await expect(number).toHaveValue(layout === "alternating" ? "3" : "2");
+    await page.getByRole("dialog").getByRole("button", { name: "原文" }).click();
+    await expect(number).toHaveValue("3");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("canvas")).toHaveCount(0);
+  });
+}
+
+test("render the translated rich text in a dual-only PDF and download it", async ({
+  page,
+  request,
+}, info) => {
+  const base = "/tools/pdf/api/v1/";
+  const endpoint = (await (await request.get("/fixture")).json()).endpoint;
+  const profile = await request.put(base + "profiles/rich", {
+    data: { profile: { provider: "deepl", endpoint }, key: { action: "clear" } },
+  });
+  expect(profile.ok()).toBe(true);
+  const response = await request.post(base + "jobs", {
+    multipart: {
+      file: {
+        name: "styles.pdf",
+        mimeType: "application/pdf",
+        buffer: readFileSync(fixture("styles.pdf")),
+      },
+      options: JSON.stringify({ profile: "rich", output: "dual", strict: true, translation_first: true }),
+    },
+  });
+  expect(response.ok()).toBe(true);
+  await page.goto("/tools/pdf/");
+  const row = page.locator(".job").filter({ hasText: "styles.pdf" });
+  await expect(row).toHaveAttribute("data-status", "completed", { timeout: 95000 });
+  await row.getByRole("button", { name: "阅读" }).click();
+  const canvas = page.locator(".pane").nth(1).locator("canvas[data-rendered=true]");
+  await expect(canvas).toBeVisible({ timeout: 20000 });
+  const ink = await canvas.evaluate((element: HTMLCanvasElement) => {
+    const { width, height } = element;
+    const context = element.getContext("2d")!;
+    // Each coloured phrase sits in its own horizontal band in the 600x740 fixture.
+    return [135, 197, 259, 321, 383].map((baseline, index) => {
+      const pixels = context.getImageData(
+        Math.floor(width * 0.23),
+        Math.floor((height * (baseline - 24)) / 740),
+        Math.ceil(width * 0.22),
+        Math.ceil((height * 33) / 740),
+      ).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+        if (
+          index === 1
+            ? b > g + 30 && g > r + 30
+            : index === 2
+              ? b > r + 30 && r > g + 30
+              : index === 4
+                ? Math.max(r, g, b) < 150
+                : r > g + 60 && r > b + 60
+        )
+          count++;
+      }
+      return count;
+    });
+  });
+  for (const pixels of ink) expect(pixels).toBeGreaterThan(40);
+  await page.screenshot({ path: info.outputPath("rich-compare.png") });
+  const download = page.waitForEvent("download");
+  await page.getByRole("dialog").getByRole("link", { name: "下载" }).click();
+  await (await download).saveAs(info.outputPath("rich-dual.pdf"));
+});
+
+test("submit a batch, review combined usage and download both PDFs", async ({ page, request }, info) => {
+  const endpoint = (await (await request.get("/fixture")).json()).endpoint;
+  const response = await request.put("/tools/pdf/api/v1/profiles/batch", {
+    data: { profile: { endpoint, model: "test" }, key: { action: "clear" }, default: true },
+  });
+  expect(response.ok()).toBe(true);
+  await page.goto("/tools/pdf/");
+  const files = ["outline.pdf", "experiment.pdf"].map((name) => ({
+    name,
+    mimeType: "application/pdf",
+    buffer: readFileSync(fixture("translate.cli.plain.text.pdf")),
+  }));
+  await page.getByTestId("pdf-input").setInputFiles(files);
+  await page.getByRole("button", { name: "仅译文", exact: true }).click();
+  await page.getByRole("button", { name: "更多设置" }).click();
+  await page.getByLabel("每卷页数").fill("2");
+  await page.getByLabel("最短段落长度").fill("4");
+  const keys: string[] = [];
+  await page.route("**/api/v1/jobs", async (route) => {
+    if (route.request().method() === "POST") {
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length === 2) {
+        await route.fulfill({ status: 503, json: { detail: "network_error" } });
+        return;
+      }
+    }
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "开始翻译 (2)" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "开始翻译", exact: true }).click();
+  await expect.poll(() => keys.length).toBe(3);
+  expect(keys[1]).toBeTruthy();
+  expect(keys[0]).not.toEqual(keys[1]);
+  expect(keys[1]).toEqual(keys[2]);
+  const summary = page.getByRole("button", { name: /批次汇总/ });
+  await expect(summary).toHaveCount(1);
+  for (const file of files) {
+    await expect(page.locator(".job").filter({ hasText: file.name })).toHaveAttribute(
+      "data-status",
+      "completed",
+      { timeout: 100000 },
+    );
+  }
+  await summary.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("已完成 · 2")).toBeVisible();
+  await expect(dialog.getByText("用量明细")).toBeVisible();
+  await expect(dialog.locator("tbody tr").first().locator("td").first()).not.toHaveText("0");
+  await page.screenshot({ path: info.outputPath("batch.png") });
+  const saved = page.waitForEvent("download");
+  await dialog.getByRole("link", { name: "打包下载 (2)" }).click();
+  const archive = await saved;
+  expect(archive.suggestedFilename()).toBe("pdftrans.zip");
+  expect(await archive.failure()).toBeNull();
+  expect(
+    readFileSync(await archive.path())
+      .subarray(0, 2)
+      .toString("ascii"),
+  ).toBe("PK");
+});
+
+test("member login, same-origin submission and logout in a shared workspace", async ({
+  page,
+  context,
+}, info) => {
+  await page.goto("/team/");
+  const token = page.getByLabel("访问令牌");
+  await token.fill("wrong");
+  await page.getByRole("button", { name: "登录工作区" }).click();
+  await expect(page.getByRole("alert")).toContainText("令牌无效");
+  await token.fill("local-example-member");
+  await page.getByRole("button", { name: "登录工作区" }).click();
+  await expect(page.getByText(/共享工作区内所有成员/)).toBeVisible();
+  const cookie = (await context.cookies()).find((item) => item.name === "pdftrans_session");
+  expect(cookie?.httpOnly).toBe(true);
+  expect(cookie?.sameSite).toBe("Strict");
+  expect(cookie?.path).toBe("/team");
+  await expect(page.getByRole("button", { name: /添加服务|缓存管理|翻译服务/ })).toHaveCount(0);
+  await expect(page.getByLabel("翻译服务", { exact: true })).toHaveValue("approved");
+  await page.getByTestId("pdf-input").setInputFiles(fixture("academic.pdf"));
+  await page.getByRole("button", { name: "开始翻译" }).click();
+  await expect(page.locator(".job")).toHaveAttribute("data-status", "queued");
+  await expect(page.getByRole("button", { name: /取消|重试/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("team.png"), fullPage: true });
+  await page.reload();
+  await expect(page.getByText("academic.pdf")).toBeVisible();
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(token).toBeVisible();
+  expect((await context.cookies()).filter((item) => item.name === "pdftrans_session")).toHaveLength(0);
+});
+
+test("edit protocol, quota and retry settings without an implicit provider request", async ({
+  page,
+  request,
+}) => {
+  const endpoint = (await (await request.get("/fixture")).json()).endpoint;
+  await page.goto("/tools/pdf/");
+  await page.getByRole("button", { name: "翻译服务", exact: true }).click();
+  await page.getByRole("button", { name: "添加服务" }).click();
+  const editor = page.getByRole("dialog");
+  await editor.getByLabel("服务名称").fill("test-advanced");
+  await editor.getByLabel("服务预设").selectOption("deepseek");
+  await editor.getByLabel("端点地址").fill(endpoint);
+  await editor.locator('[name="key"]').fill("");
+  await editor.getByLabel("思考模式").selectOption("enabled");
+  await editor.getByLabel("推理强度").selectOption("high");
+  await editor.getByText("重试、配额与模型参数").click();
+  await editor.getByLabel("共享配额组").fill("qa");
+  await editor.getByLabel("最大重试次数").fill("0");
+  await editor.getByLabel("重试预算").fill("15");
+  await editor.getByLabel("采样温度").fill("0");
+  await editor.getByLabel("上下文限制").fill("32000");
+  await editor.getByLabel("输出上限").fill("2048");
+  const compact = editor.getByLabel("去掉批量提示词中 JSON 的缩进和多余空格");
+  await expect(compact).not.toBeChecked();
+  await compact.check();
+  await editor.getByLabel("端点支持时使用 HTTP/2").uncheck();
+  await editor.getByRole("button", { name: "保存" }).click();
+  await expect(editor).toHaveCount(0);
+  const row = page.locator(".provider-row").filter({ hasText: "test-advanced" });
+  await row.getByRole("button", { name: "编辑" }).click();
+  await expect(editor.getByLabel("思考模式")).toHaveValue("enabled");
+  await editor.getByText("重试、配额与模型参数").click();
+  await expect(editor.getByLabel("最大重试次数")).toHaveValue("0");
+  await expect(editor.getByLabel("采样温度")).toHaveValue("0");
+  await expect(editor.getByLabel("端点支持时使用 HTTP/2")).not.toBeChecked();
+  await expect(compact).toBeChecked();
+  await editor.getByRole("button", { name: "保存" }).click();
+  await expect(editor).toHaveCount(0);
+  const profiles = await (await request.get("/tools/pdf/api/v1/profiles")).json();
+  expect(profiles["test-advanced"]).toMatchObject({
+    quota_group: "qa",
+    retry_limit: 0,
+    retry_budget_sec: 15,
+    options: {
+      max_tokens: 2048,
+      temperature: 0,
+      context_tokens: 32000,
+      reasoning_effort: "high",
+      compact_json: true,
+      http2: false,
+    },
+  });
+});
+
+test("load earlier jobs without duplicate rows or losing current updates", async ({ page, request }) => {
+  const buffer = readFileSync(fixture("translate.cli.plain.text.pdf"));
+  for (let i = 0; i < 101; i++) {
+    const response = await request.post("/team/api/v1/jobs", {
+      headers: { Authorization: "Bearer local-example-member" },
+      multipart: { file: { name: "paper-" + i + ".pdf", mimeType: "application/pdf", buffer } },
+    });
+    expect(response.status()).toBe(202);
+    await response.dispose();
+  }
+  await page.goto("/team/");
+  await page.getByLabel("访问令牌").fill("local-example-member");
+  await page.getByRole("button", { name: "登录工作区" }).click();
+  await expect(page.locator(".job")).toHaveCount(100);
+  await expect(page.getByText("paper-0.pdf", { exact: true })).toHaveCount(0);
+  const more = page.getByRole("button", { name: "加载更早的任务" });
+  await more.click();
+  await expect(page.getByText("paper-0.pdf", { exact: true })).toBeVisible();
+  await expect(page.locator(".filename").filter({ hasText: /^paper-\d+\.pdf$/ })).toHaveCount(101);
+  await expect(more).toHaveCount(0);
+});
+
+test("retry after a lost acknowledgement reuses the confirmed job", async ({ page, request }) => {
+  const base = "/tools/pdf/api/v1/";
+  const endpoint = (await (await request.get("/fixture")).json()).endpoint;
+  const configure = async (model: string) => {
+    const result = await request.put(base + "profiles/replay", {
+      data: { profile: { endpoint, model }, key: { action: "clear" } },
+    });
+    expect(result.ok()).toBe(true);
+  };
+  await configure("original");
+  // A readable header and no PDF body give a terminal job without a paid provider call.
+  const name = "retry-once.pdf";
+  const res = await request.post(base + "jobs", {
+    multipart: {
+      file: { name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\n") },
+      options: JSON.stringify({ profile: "replay" }),
+    },
+  });
+  expect(res.status()).toBe(202);
+  const source = await res.json();
+  await page.goto("/tools/pdf/");
+  const rows = page.locator(".job").filter({ hasText: name });
+  await expect(rows).toHaveAttribute("data-status", "failed", { timeout: 60000 });
+  await configure("updated");
+  const keys: string[] = [];
+  const dialogs: string[] = [];
+  const gate = Promise.withResolvers<void>();
+  let committed: string | undefined;
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.message());
+    await dialog.accept();
+  });
+  await page.route(`**/api/v1/jobs/${source.id}/retry*`, async (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (route.request().url().includes("confirm_change=true") && !committed) {
+      const reply = await route.fetch();
+      expect(reply.status()).toBe(202);
+      committed = (await reply.json()).id;
+      await gate.promise;
+      await route.fulfill({ status: 503, json: { detail: "network_error" } });
+      return;
+    }
+    await route.continue();
+  });
+  const retry = rows.last().getByRole("button", { name: "重试", exact: true });
+  try {
+    await retry.click();
+    await expect.poll(() => committed).toBeTruthy();
+    await expect(retry).toBeDisabled();
+    await page.getByRole("button", { name: "翻译服务", exact: true }).click();
+    await page.getByRole("button", { name: "翻译工作台", exact: true }).click();
+    await expect(retry).toBeDisabled();
+  } finally {
+    gate.resolve();
+  }
+  await expect(page.getByRole("alert")).toContainText("连接失败");
+  await retry.click();
+  await expect.poll(() => keys.length).toBe(3);
+  await expect(retry).toBeEnabled();
+  expect(dialogs).toHaveLength(1);
+  expect(dialogs[0]).toContain("updated");
+  expect(keys[0]).toBeTruthy();
+  expect(new Set(keys).size).toBe(1);
+  await expect(rows).toHaveCount(2);
+  const history: { retry_of: string | null; id: string }[] = await (
+    await request.get(base + "jobs")
+  ).json();
+  expect(history.filter((j) => j.retry_of === source.id).map((j) => j.id)).toEqual([committed]);
+});

@@ -1,0 +1,137 @@
+[
+  {
+    "python": "3.12",
+    "platform": "x86_64-pc-windows-msvc",
+    "macos": null,
+    "packages": 81,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.12",
+    "platform": "x86_64-manylinux_2_36",
+    "macos": null,
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.12",
+    "platform": "aarch64-manylinux_2_36",
+    "macos": null,
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.12",
+    "platform": "aarch64-apple-darwin",
+    "macos": "14.0",
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.0.0.93",
+    "differences": {}
+  },
+  {
+    "python": "3.12",
+    "platform": "aarch64-apple-darwin",
+    "macos": "15.0",
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.13",
+    "platform": "x86_64-pc-windows-msvc",
+    "macos": null,
+    "packages": 81,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.13",
+    "platform": "x86_64-manylinux_2_36",
+    "macos": null,
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.13",
+    "platform": "aarch64-manylinux_2_36",
+    "macos": null,
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.13",
+    "platform": "aarch64-apple-darwin",
+    "macos": "14.0",
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.0.0.93",
+    "differences": {}
+  },
+  {
+    "python": "3.13",
+    "platform": "aarch64-apple-darwin",
+    "macos": "15.0",
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.14.11",
+    "platform": "x86_64-pc-windows-msvc",
+    "macos": null,
+    "packages": 80,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.14.11",
+    "platform": "x86_64-manylinux_2_36",
+    "macos": null,
+    "packages": 79,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.14.11",
+    "platform": "aarch64-manylinux_2_36",
+    "macos": null,
+    "packages": 79,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  },
+  {
+    "python": "3.14.11",
+    "platform": "aarch64-apple-darwin",
+    "macos": "14.0",
+    "packages": 79,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.0.0.93",
+    "differences": {}
+  },
+  {
+    "python": "3.14.11",
+    "platform": "aarch64-apple-darwin",
+    "macos": "15.0",
+    "packages": 79,
+    "onnxruntime": "1.32.0",
+    "opencv": "5.1.0.95",
+    "differences": {}
+  }
+]

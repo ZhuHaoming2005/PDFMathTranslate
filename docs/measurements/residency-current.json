@@ -1,0 +1,21 @@
+{
+  "dispatch_paused": {
+    "parent_rss": 73469952,
+    "worker_rss": 0,
+    "tree_rss": 73469952,
+    "child_count": 0,
+    "startup_sec": null,
+    "providers": []
+  },
+  "one_ready_worker": {
+    "parent_rss": 74985472,
+    "worker_rss": 510976000,
+    "tree_rss": 599097344,
+    "child_count": 2,
+    "startup_sec": 2.482,
+    "providers": [
+      "CPUExecutionProvider"
+    ]
+  },
+  "incremental_rss": 525627392
+}

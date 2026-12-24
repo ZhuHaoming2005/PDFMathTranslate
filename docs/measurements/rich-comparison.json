@@ -1,0 +1,81 @@
+{
+  "source_sha256": "5b402b1ff72a3b502bc7e4fcae71ce88819bad8de46e7980077b250acdbaef93",
+  "target": "本次实验中的能量",
+  "provider": "deepl (local mock)",
+  "options": {
+    "output": "dual",
+    "translation_first": true,
+    "strict": true,
+    "no_cache": true
+  },
+  "after_browser_pixels_match_sdk": true,
+  "before": {
+    "wheel_sha256": "e1aca05c2ad85cb7837cd86f4910607672c46cfdfa007693280d8766dc24cb8f",
+    "search_matches": 5,
+    "source_pixels_unchanged": true,
+    "glyphs_checked": 40,
+    "phrase_styles": [
+      {
+        "color": "#000000",
+        "bold": false,
+        "slanted": false
+      },
+      {
+        "color": "#000000",
+        "bold": false,
+        "slanted": false
+      },
+      {
+        "color": "#000000",
+        "bold": false,
+        "slanted": false
+      },
+      {
+        "color": "#000000",
+        "bold": false,
+        "slanted": false
+      },
+      {
+        "color": "#000000",
+        "bold": false,
+        "slanted": false
+      }
+    ],
+    "surrounding_text_plain": true
+  },
+  "after": {
+    "wheel_sha256": "0ee093df89ea0456ec9a2ffbf74da2ff5319d69d97c1c57715dc89f55876539e",
+    "search_matches": 5,
+    "source_pixels_unchanged": true,
+    "glyphs_checked": 40,
+    "phrase_styles": [
+      {
+        "color": "#C21A1A",
+        "bold": true,
+        "slanted": false
+      },
+      {
+        "color": "#0073CC",
+        "bold": false,
+        "slanted": true
+      },
+      {
+        "color": "#8500CC",
+        "bold": true,
+        "slanted": false
+      },
+      {
+        "color": "#E00000",
+        "bold": false,
+        "slanted": false
+      },
+      {
+        "color": "#000000",
+        "bold": true,
+        "slanted": true
+      }
+    ],
+    "surrounding_text_plain": true
+  },
+  "source_render_dpi": 144
+}

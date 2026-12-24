@@ -1,0 +1,140 @@
+{
+  "jobs": [
+    {
+      "file": "chen12a.pdf",
+      "elapsed": 17.249,
+      "peak_rss": 1519177728,
+      "idle_rss": 906469376,
+      "peak_temp": 91455359,
+      "translated": 62,
+      "skipped": 94,
+      "failed": 0,
+      "pages": 4,
+      "warnings": [],
+      "mock_calls": 41
+    },
+    {
+      "file": "desmedt12a.pdf",
+      "elapsed": 15.932,
+      "peak_rss": 1436991488,
+      "idle_rss": 964456448,
+      "peak_temp": 35806812,
+      "translated": 53,
+      "skipped": 6,
+      "failed": 0,
+      "pages": 5,
+      "warnings": [],
+      "mock_calls": 42
+    },
+    {
+      "file": "fortin12a.pdf",
+      "elapsed": 18.385,
+      "peak_rss": 1501990912,
+      "idle_rss": 1037905920,
+      "peak_temp": 40335902,
+      "translated": 43,
+      "skipped": 39,
+      "failed": 0,
+      "pages": 5,
+      "warnings": [],
+      "mock_calls": 43
+    },
+    {
+      "file": "gould12a.pdf",
+      "elapsed": 16.118,
+      "peak_rss": 1570676736,
+      "idle_rss": 1118674944,
+      "peak_temp": 36691071,
+      "translated": 49,
+      "skipped": 6,
+      "failed": 0,
+      "pages": 5,
+      "warnings": [],
+      "mock_calls": 48
+    },
+    {
+      "file": "lee12b.pdf",
+      "elapsed": 16.373,
+      "peak_rss": 1617289216,
+      "idle_rss": 1123504128,
+      "peak_temp": 40959184,
+      "translated": 98,
+      "skipped": 80,
+      "failed": 0,
+      "pages": 5,
+      "warnings": [],
+      "mock_calls": 55
+    },
+    {
+      "file": "nickisch12a.pdf",
+      "elapsed": 17.439,
+      "peak_rss": 1670979584,
+      "idle_rss": 1186201600,
+      "peak_temp": 37563698,
+      "translated": 61,
+      "skipped": 4,
+      "failed": 0,
+      "pages": 5,
+      "warnings": [],
+      "mock_calls": 60
+    },
+    {
+      "file": "pedregosa11a.pdf",
+      "elapsed": 20.486,
+      "peak_rss": 1718644736,
+      "idle_rss": 1224679424,
+      "peak_temp": 37675249,
+      "translated": 101,
+      "skipped": 49,
+      "failed": 0,
+      "pages": 6,
+      "warnings": [],
+      "mock_calls": 60
+    },
+    {
+      "file": "rieck12a.pdf",
+      "elapsed": 19.634,
+      "peak_rss": 1785925632,
+      "idle_rss": 1231831040,
+      "peak_temp": 43946558,
+      "translated": 95,
+      "skipped": 59,
+      "failed": 0,
+      "pages": 5,
+      "warnings": [],
+      "mock_calls": 55
+    },
+    {
+      "file": "verstraeten12a.pdf",
+      "elapsed": 15.081,
+      "peak_rss": 1736314880,
+      "idle_rss": 1232936960,
+      "peak_temp": 36236363,
+      "translated": 56,
+      "skipped": 5,
+      "failed": 0,
+      "pages": 4,
+      "warnings": [],
+      "mock_calls": 41
+    },
+    {
+      "file": "zeng12a.pdf",
+      "elapsed": 13.261,
+      "peak_rss": 1769164800,
+      "idle_rss": 1269493760,
+      "peak_temp": 34479824,
+      "translated": 53,
+      "skipped": 22,
+      "failed": 0,
+      "pages": 4,
+      "warnings": [],
+      "mock_calls": 44
+    }
+  ],
+  "startup": 3.326,
+  "idle_rss": 500334592,
+  "providers": [
+    "CPUExecutionProvider"
+  ],
+  "model_loads": 1
+}

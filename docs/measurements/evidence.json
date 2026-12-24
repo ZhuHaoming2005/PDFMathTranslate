@@ -1,0 +1,75 @@
+{
+  "model_loads": 1,
+  "sample": "translate.cli.plain.text.pdf",
+  "runs": [
+    {
+      "stage": "duplicate_page",
+      "strict": true,
+      "status": "failed",
+      "error": "verification_unavailable",
+      "warnings": [],
+      "verified": false,
+      "failed": null,
+      "files": 0,
+      "temporary_directories": 0,
+      "mock_calls": 2,
+      "tokens": 20
+    },
+    {
+      "stage": "conflict",
+      "strict": false,
+      "status": "completed",
+      "error": null,
+      "warnings": [
+        "verification_incomplete"
+      ],
+      "verified": false,
+      "failed": null,
+      "files": 2,
+      "temporary_directories": 0,
+      "mock_calls": 2,
+      "tokens": 20
+    },
+    {
+      "stage": "conflict",
+      "strict": true,
+      "status": "failed",
+      "error": "verification_unavailable",
+      "warnings": [],
+      "verified": false,
+      "failed": null,
+      "files": 0,
+      "temporary_directories": 0,
+      "mock_calls": 2,
+      "tokens": 20
+    },
+    {
+      "stage": "duplicate_page",
+      "strict": false,
+      "status": "completed",
+      "error": null,
+      "warnings": [
+        "verification_incomplete"
+      ],
+      "verified": false,
+      "failed": null,
+      "files": 2,
+      "temporary_directories": 0,
+      "mock_calls": 2,
+      "tokens": 20
+    },
+    {
+      "stage": "unchanged",
+      "strict": true,
+      "status": "completed",
+      "error": null,
+      "warnings": [],
+      "verified": true,
+      "failed": 0,
+      "files": 2,
+      "temporary_directories": 0,
+      "mock_calls": 2,
+      "tokens": 20
+    }
+  ]
+}

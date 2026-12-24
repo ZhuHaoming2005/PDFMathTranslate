@@ -1,0 +1,55 @@
+{
+  "uid": 10001,
+  "init": "tini",
+  "orphan_reaped": true,
+  "doctor": {
+    "python": "3.14.11",
+    "executable": "/app/.venv/bin/python",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.36",
+    "engine_path": "/app/.venv/lib/python3.14/site-packages/babeldoc/__init__.py",
+    "versions": {
+      "pdftrans": "3.0.0",
+      "BabelDOC": "0.8.2",
+      "pymupdf": "1.28.2",
+      "onnxruntime": "1.32.0",
+      "fastapi": "0.168.4",
+      "starlette": "1.11.2"
+    },
+    "capture_stages": true,
+    "model_loads": 1,
+    "assets": "/data/.cache/babeldoc",
+    "available_providers": [
+      "AzureExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "execution_providers": [
+      "CPUExecutionProvider"
+    ]
+  },
+  "jobs": [
+    {
+      "input": "translate.cli.plain.text.pdf",
+      "seq": 19,
+      "translated": 2,
+      "markers": 2
+    },
+    {
+      "input": "scan.pdf",
+      "seq": 16,
+      "translated": 4,
+      "markers": 4
+    },
+    {
+      "input": "styles.pdf",
+      "seq": 17,
+      "translated": 7,
+      "markers": 5
+    }
+  ],
+  "image_id": "sha256:8bf9427273308341296b934c811eeefbad2aa153277181ef69ef24fb31975b02",
+  "bytes": 836918706,
+  "wheel_sha256": "6b4bc295e5c68466b31a663b7787a8f6ae52d867a271ddbb20674e2131989e14",
+  "package_directory": "/data/checked",
+  "read_only_root": true,
+  "network": "none"
+}

@@ -1,0 +1,69 @@
+{
+  "runs": [
+    {
+      "chromium": "156.0.8078.79",
+      "pages": 40,
+      "source_bytes": 59072114,
+      "translated_bytes": 59355000,
+      "first_two_panes_ms": 1960,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "ranges": 172,
+      "full_responses": 0,
+      "initial_renderer_rss": 222212096,
+      "peak_renderer_rss": 895541248,
+      "peak_page_js_heap": 10553420,
+      "max_canvases": 6
+    },
+    {
+      "chromium": "156.0.8078.79",
+      "pages": 40,
+      "source_bytes": 59072114,
+      "translated_bytes": 59355000,
+      "first_two_panes_ms": 1944,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "ranges": 172,
+      "full_responses": 0,
+      "initial_renderer_rss": 222195712,
+      "peak_renderer_rss": 874029056,
+      "peak_page_js_heap": 10611716,
+      "max_canvases": 6
+    },
+    {
+      "chromium": "156.0.8078.79",
+      "pages": 40,
+      "source_bytes": 59072114,
+      "translated_bytes": 59355000,
+      "first_two_panes_ms": 1081,
+      "first_pdf_bytes": 5967338,
+      "first_body_bytes": 6417892,
+      "ranges": 172,
+      "full_responses": 0,
+      "initial_renderer_rss": 223727616,
+      "peak_renderer_rss": 868540416,
+      "peak_page_js_heap": 10643944,
+      "max_canvases": 6
+    }
+  ],
+  "medians": {
+    "first_two_panes_ms": 1944,
+    "first_pdf_bytes": 5967338,
+    "first_body_bytes": 6417892,
+    "ranges": 172,
+    "full_responses": 0,
+    "peak_renderer_rss": 874029056,
+    "peak_page_js_heap": 10611716,
+    "max_canvases": 6
+  },
+  "maxima": {
+    "first_two_panes_ms": 1960,
+    "first_pdf_bytes": 5967338,
+    "first_body_bytes": 6417892,
+    "ranges": 172,
+    "full_responses": 0,
+    "peak_renderer_rss": 895541248,
+    "peak_page_js_heap": 10643944,
+    "max_canvases": 6
+  }
+}
