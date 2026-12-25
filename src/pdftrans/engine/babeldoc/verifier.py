@@ -11,9 +11,9 @@ from pdftrans.engine.models import Artifact, Execution, JobWarning, PageMapping,
 from pdftrans.translators.types import TranslationError
 from pdftrans.translators.validation import has_text
 
-from .captures import CAPTURE_ERRORS, read_stage, stage_index, stage_pages
+from .compatibility.captures import CAPTURE_ERRORS, read_stage, stage_index, stage_pages
+from .rich_text.styles import StylePlan
 from .selection import PageSelection, restore_pages
-from .styles import StylePlan
 
 
 def _variant(value: object, name: str) -> dict | None:

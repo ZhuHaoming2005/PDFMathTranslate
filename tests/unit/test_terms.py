@@ -8,8 +8,8 @@ import httpx
 import pytest
 
 from pdftrans.config.models import JobOptions, ProviderProfile
-from pdftrans.engine.babeldoc.accepted import AcceptedBatches
 from pdftrans.engine.babeldoc.bridge import BabelDOCTranslatorBridge
+from pdftrans.engine.babeldoc.compatibility.accepted import AcceptedBatches
 from pdftrans.translators.pipeline import Resources
 from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import TranslationError
@@ -163,8 +163,18 @@ def test_ambiguous_or_rejected_terms_never_replayed(terms, fault, monkeypatch):
     elif fault == "additional_field":
         terms.rows[0]["comment"] = "ignored by extractor"
     elif fault == "count":
-        monkeypatch.setattr("pdftrans.engine.babeldoc.terms._MAX_REQUESTS", 0)
+        monkeypatch.setattr("pdftrans.engine.babeldoc.compatibility.terms._MAX_REQUESTS", 0)
     terms.run(no_cache=fault == "no_cache")
+    _alter_replies(terms, fault)
+    if fault != "missing":
+        terms.evidence()
+    _alter_evidence(terms, fault, monkeypatch)
+    terms.finish()
+    assert not terms.resources.cache.stats()["entries"]
+    assert terms.run().token_count.value == 37 and not terms.tracker.snapshot().cache_hits
+
+
+def _alter_replies(terms, fault):
     if fault == "other_prompt":
         terms.replies[0]["input"] += " new prompt"
     elif fault == "other_output":
@@ -179,8 +189,9 @@ def test_ambiguous_or_rejected_terms_never_replayed(terms, fault, monkeypatch):
     elif fault == "conflict":
         terms.rows[0]["tgt"] = "随笔"
         terms.run()
-    if fault != "missing":
-        terms.evidence()
+
+
+def _alter_evidence(terms, fault, monkeypatch):
     if fault == "damaged":
         terms.log.write_text("broken")
     elif fault == "not_counted":
@@ -189,21 +200,17 @@ def test_ambiguous_or_rejected_terms_never_replayed(terms, fault, monkeypatch):
         export(terms.native, terms.rows[1:])
     elif fault == "not_exported":
         export(terms.glossary, terms.rows[1:])
-    elif fault == "malformed_native_csv":
-        terms.native.write_text('source,target,tgt_lng\n"unterminated')
-    elif fault == "malformed_final_csv":
-        terms.glossary.write_text('source,target,tgt_lng\n"unterminated')
+    elif fault in {"malformed_native_csv", "malformed_final_csv"}:
+        destination = terms.native if fault == "malformed_native_csv" else terms.glossary
+        destination.write_text('source,target,tgt_lng\n"unterminated')
     elif fault == "late_clear":
         terms.resources.cache.clear()
     elif fault == "size":
-        monkeypatch.setattr("pdftrans.engine.babeldoc.tracking.MAX_FILE", 1)
+        monkeypatch.setattr("pdftrans.engine.babeldoc.compatibility.tracking.MAX_FILE", 1)
     elif fault == "item_limit":
         monkeypatch.setattr(terms.resources.cache, "item_limit", 1)
     elif fault == "budget":
-        monkeypatch.setattr("pdftrans.engine.babeldoc.terms._MAX_PENDING", 1)
-    terms.finish()
-    assert not terms.resources.cache.stats()["entries"]
-    assert terms.run().token_count.value == 37 and not terms.tracker.snapshot().cache_hits
+        monkeypatch.setattr("pdftrans.engine.babeldoc.compatibility.terms._MAX_PENDING", 1)
 
 
 def test_expired_term_proof_never_supplies_later_part(terms):

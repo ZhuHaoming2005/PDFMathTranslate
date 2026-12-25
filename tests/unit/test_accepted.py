@@ -6,8 +6,8 @@ import httpx
 import pytest
 
 from pdftrans.config.models import JobOptions, ProviderProfile
-from pdftrans.engine.babeldoc.accepted import AcceptedBatches
 from pdftrans.engine.babeldoc.bridge import BabelDOCTranslatorBridge
+from pdftrans.engine.babeldoc.compatibility.accepted import AcceptedBatches
 from pdftrans.translators.pipeline import Resources
 from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import BATCH_INPUT
@@ -155,7 +155,7 @@ def test_part_cannot_share_an_unproven_or_stale_result(batch, tmp_path, monkeypa
     if case == "rejected":
         batch.paragraphs[0]["llm_translate_trackers"][0]["has_error"] = True
     if case == "oversized":
-        monkeypatch.setattr("pdftrans.engine.babeldoc.tracking.MAX_FILE", 1)
+        monkeypatch.setattr("pdftrans.engine.babeldoc.compatibility.tracking.MAX_FILE", 1)
     if case != "missing":
         batch.evidence.write_text(json.dumps(batch.tracking))
     job.finish_part(tmp_path)
@@ -209,7 +209,7 @@ def test_matching_batches_require_complete_and_independent_evidence(batch, tmp_p
 
 
 def test_skip_batch_exceeding_remaining_evidence_budget(batch, tmp_path, monkeypatch):
-    monkeypatch.setattr("pdftrans.engine.babeldoc.accepted._MAX_PENDING", 1)
+    monkeypatch.setattr("pdftrans.engine.babeldoc.compatibility.accepted._MAX_PENDING", 1)
     pending = batch.run()
     batch.evidence.write_text(json.dumps(batch.tracking))
     pending.commit(tmp_path)
@@ -238,26 +238,24 @@ def test_no_cache_admission_with_incomplete_or_rejected_evidence(batch, tmp_path
     pending = batch.run()
     paragraph = batch.paragraphs[0]
     record = paragraph["llm_translate_trackers"][0]
-    if case == "failed":
-        record["has_error"] = True
-    elif case == "fallback":
-        record["fallback_to_translate"] = True
+    flags = {
+        "failed": ("has_error", True),
+        "fallback": ("fallback_to_translate", True),
+        "placeholder": ("placeholder_full_match", False),
+    }
+    if case in flags:
+        field, value = flags[case]
+        record[field] = value
     elif case == "two_attempts":
         paragraph["llm_translate_trackers"].append(record)
-    elif case == "placeholder":
-        record["placeholder_full_match"] = False
     elif case == "missing_row":
         batch.paragraphs.pop()
     elif case == "duplicate_row":
         batch.paragraphs.append(paragraph)
-    elif case == "wrong_reply":
-        record["output"] += " "
-    elif case == "wrong_prompt":
-        record["input"] += " "
-    elif case == "mixed_groups":
-        paragraph["multi_paragraph_id"] = 2
-    elif case == "bool_id":
-        paragraph["multi_paragraph_id"] = True
+    elif case in {"wrong_reply", "wrong_prompt"}:
+        record["output" if case == "wrong_reply" else "input"] += " "
+    elif case in {"mixed_groups", "bool_id"}:
+        paragraph["multi_paragraph_id"] = 2 if case == "mixed_groups" else True
     elif case == "epoch":
         batch.cache.clear()
     if case != "missing":

@@ -7,8 +7,8 @@ from pdftrans.translators.pipeline import Resources, TranslationPipeline
 from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import SINGLE_INPUT, TranslateRequest, TranslationError, Usage
 
-from .accepted import AcceptedBatches
-from .hints import StyleHints
+from .compatibility.accepted import AcceptedBatches
+from .rich_text.hints import StyleHints
 
 
 class _Counter:

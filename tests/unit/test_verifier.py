@@ -4,7 +4,7 @@ from itertools import product
 import pytest
 
 from pdftrans.config.models import JobOptions
-from pdftrans.engine.babeldoc.captures import zstd
+from pdftrans.engine.babeldoc.compatibility.captures import zstd
 from pdftrans.engine.babeldoc.verifier import adjudicate, page_mapping, summarize
 
 
@@ -250,8 +250,8 @@ def test_original_text_or_a_drawing_cannot_hide_a_blank_translation(tmp_path, ki
     import pymupdf
 
     from pdftrans.config.models import ProviderProfile
+    from pdftrans.engine.babeldoc.rich_text.styles import StylePlan
     from pdftrans.engine.babeldoc.selection import PageSelection
-    from pdftrans.engine.babeldoc.styles import StylePlan
     from pdftrans.engine.babeldoc.verifier import verify_artifacts
     from pdftrans.engine.models import AttemptPaths, Execution
     from pdftrans.translators.types import TranslationError
@@ -324,3 +324,12 @@ def test_reinsert_unselected_leading_and_trailing_pages(tmp_path, kind, layout):
             number = 1 + index // copies
             expected = 2 if number != 2 and kind == "dual" and copies == 1 else 1
             assert page.get_text().count(f"Section {number}") == expected
+
+
+def test_unknown_native_version_rejected_before_using_private_hooks(monkeypatch):
+    from pdftrans.engine.babeldoc.compatibility import native
+    from pdftrans.translators.types import TranslationError
+
+    monkeypatch.setattr(native, "version", lambda package: "0.9.0")
+    with pytest.raises(TranslationError, match="unsupported_engine_version"):
+        native.supports_captures()

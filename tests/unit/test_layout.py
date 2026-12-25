@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pymupdf
 import pytest
 
-from pdftrans.engine.babeldoc.layout import SourceWords, _align_lines
+from pdftrans.engine.babeldoc.rich_text.layout import SourceWords, _align_lines
 
 
 def _layout(rect, label="plain text"):

@@ -9,8 +9,8 @@ from pdftrans.engine.models import Execution, JobWarning
 from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import TranslationError
 
-from .fonts import embed_emphasis
-from .traits import Face, descriptor_face
+from .compatibility.fonts import embed_emphasis
+from .compatibility.traits import Face, descriptor_face
 
 _LANG = {
     "en": "eng",

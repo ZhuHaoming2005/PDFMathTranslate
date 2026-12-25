@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from .compatibility.native import supports_captures
+
 _MODEL_LOADS = 0
 
 
@@ -35,17 +37,6 @@ def release_document_memory() -> None:
         trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
         if trim is not None:
             trim(0)
-
-
-def supports_captures() -> bool:
-    try:
-        from importlib import import_module
-
-        _rust_il = import_module("babeldoc._rust_il")
-
-        return bool(_rust_il.stage_capture_enabled())
-    except (AttributeError, ImportError):
-        return False
 
 
 def warmup() -> None:

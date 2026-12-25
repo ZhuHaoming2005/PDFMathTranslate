@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pdftrans.storage.cache import TwoTierCache
 from pdftrans.translators.pipeline import Resources, TranslationPipeline
@@ -22,9 +23,11 @@ from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import TranslateRequest, TranslateResponse, TranslationError
 from pdftrans.translators.validation import validate
 
-from .hints import StyleHints
 from .terms import AcceptedTerms
 from .tracking import BAD_DATA, digest, read_json
+
+if TYPE_CHECKING:
+    from ..rich_text.hints import StyleHints
 
 _FORMAT = b"pdftrans:accepted-rows:1\0"
 _MAX_PENDING = 8 << 20

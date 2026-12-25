@@ -14,13 +14,13 @@ from pdftrans.translators.pipeline import Resources
 from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import Cancelled, TranslationError
 
-from .accepted import AcceptedBatches
+from .compatibility.accepted import AcceptedBatches
 from .config_mapper import make_config
 from .events import progress_event
-from .hints import StyleHints
 from .ocr import prepare_source
+from .rich_text.hints import StyleHints
+from .rich_text.styles import StylePlan
 from .selection import PageSelection
-from .styles import StylePlan
 from .verifier import adjudicate, input_page_count, summarize, verify_artifacts
 
 logger = logging.getLogger(__name__)

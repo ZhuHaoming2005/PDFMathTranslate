@@ -9,8 +9,8 @@ import httpx
 import pytest
 
 from pdftrans.config.models import JobOptions, ProviderProfile
-from pdftrans.engine.babeldoc.accepted import AcceptedBatches
 from pdftrans.engine.babeldoc.bridge import BabelDOCTranslatorBridge
+from pdftrans.engine.babeldoc.compatibility.accepted import AcceptedBatches
 from pdftrans.storage.cache import TwoTierCache
 from pdftrans.translators.pipeline import Resources
 from pdftrans.translators.tracker import JobExecutionTracker
@@ -206,14 +206,15 @@ def test_missing_or_ambiguous_single_proof_prevents_replay(case, fault, monkeypa
     paragraph = case.paragraphs[1]
     calls = paragraph["llm_translate_trackers"]
     first, last = calls
-    if fault == "no_error":
-        first["has_error"] = False
-    elif fault == "not_fallback":
-        first["fallback_to_translate"] = False
-    elif fault == "failed_retry":
-        last["has_error"] = True
-    elif fault == "placeholder":
-        last["placeholder_full_match"] = False
+    flags = {
+        "no_error": (first, "has_error", False),
+        "not_fallback": (first, "fallback_to_translate", False),
+        "failed_retry": (last, "has_error", True),
+        "placeholder": (last, "placeholder_full_match", False),
+    }
+    if fault in flags:
+        record, field, value = flags[fault]
+        record[field] = value
     elif fault == "changed_prompt":
         last["input"] = last["input"].replace("Title A", "Title B")
     elif fault == "changed_output":

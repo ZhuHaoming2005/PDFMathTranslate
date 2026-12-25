@@ -18,9 +18,9 @@ from pathlib import Path
 
 from pdftrans.translators.types import TranslateRequest
 
-from .captures import CAPTURE_ERRORS, read_stage, stage_index
+from ..compatibility.captures import CAPTURE_ERRORS, read_stage, stage_index
+from ..compatibility.traits import Face, page_faces, paragraph_face
 from .layout import SourceWords
-from .traits import Face, page_faces, paragraph_face
 
 _TOKEN = re.compile(r"\{v\d+\}|<style id='\d+'>|</style>|\S")
 _PAIR = re.compile(r"<style id='(\d+)'>(.*?)</style>", re.S)

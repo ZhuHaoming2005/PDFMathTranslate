@@ -3,14 +3,14 @@ import json
 import pymupdf
 import pytest
 
-from pdftrans.engine.babeldoc.captures import read_stage, source_text, zstd
-from pdftrans.engine.babeldoc.fonts import embed_emphasis
-from pdftrans.engine.babeldoc.hints import StyleHints, _Hint, _index, _mark
-from pdftrans.engine.babeldoc.layout import SourceWords
-from pdftrans.engine.babeldoc.rendering import Glyph, PageEmphasis
-from pdftrans.engine.babeldoc.styles import StylePlan
-from pdftrans.engine.babeldoc.subsets import _to_unicode
-from pdftrans.engine.babeldoc.traits import Face, descriptor_face, fill_color
+from pdftrans.engine.babeldoc.compatibility.captures import read_stage, source_text, zstd
+from pdftrans.engine.babeldoc.compatibility.fonts import embed_emphasis
+from pdftrans.engine.babeldoc.compatibility.rendering import Glyph, PageEmphasis
+from pdftrans.engine.babeldoc.compatibility.subsets import _to_unicode
+from pdftrans.engine.babeldoc.compatibility.traits import Face, descriptor_face, fill_color
+from pdftrans.engine.babeldoc.rich_text.hints import StyleHints, _Hint, _index, _mark
+from pdftrans.engine.babeldoc.rich_text.layout import SourceWords
+from pdftrans.engine.babeldoc.rich_text.styles import StylePlan
 from pdftrans.translators.types import TranslateRequest
 
 
@@ -152,7 +152,7 @@ def test_capture_projection_preserves_source_runs_and_rejects_unknown_variants(t
 
 
 def test_extra_styles_are_local_to_split_part_and_offsets_keep_punctuation(tmp_path, monkeypatch):
-    from pdftrans.engine.babeldoc import hints
+    from pdftrans.engine.babeldoc.rich_text import hints
 
     reads = []
 

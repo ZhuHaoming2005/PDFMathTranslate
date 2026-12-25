@@ -14,11 +14,11 @@ from itertools import accumulate, groupby
 
 from pdftrans.translators.validation import has_text
 
-from .captures import stage_index, stage_pages
+from ..compatibility.captures import stage_index, stage_pages
+from ..compatibility.rendering import Glyph, PageEmphasis
+from ..compatibility.subsets import TargetFonts
+from ..compatibility.traits import Face, fill_color, page_faces, paragraph_face
 from .hints import Range, StyleHints, source_runs
-from .rendering import Glyph, PageEmphasis
-from .subsets import TargetFonts
-from .traits import Face, fill_color, page_faces, paragraph_face
 
 _PLAIN = Face()
 

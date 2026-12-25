@@ -63,9 +63,12 @@ class TargetFonts:
             path = CACHE_FOLDER / "fonts" / filename
             self._fonts[filename] = pymupdf.Font(fontfile=str(path)) if path.is_file() else None
         font = self._fonts[filename]
-        if font and (gid := font.has_glyph(ord(char))):
-            if self._chars[filename].setdefault(gid, char) == char:
-                return Replacement(filename, gid)
+        if (
+            font
+            and (gid := font.has_glyph(ord(char)))
+            and self._chars[filename].setdefault(gid, char) == char
+        ):
+            return Replacement(filename, gid)
         return None
 
     def embed(self, pdf) -> dict[str, int]:

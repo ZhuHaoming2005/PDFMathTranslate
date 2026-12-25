@@ -516,14 +516,18 @@ def test_localized_styles(tmp_path, backend, model, provider, mode, layout, firs
                 assert text.count("本次实验中的能量") == 5
                 assert "<style" not in text and "{v" not in text
                 if mapping.artifact_kind == "dual":
-                    original = pdf[1 if first else 0] if layout == "alternating" else page
-                    area = original.rect
-                    if layout != "alternating":
-                        if first:
-                            area.x0 = area.x1 / 2
-                        else:
-                            area.x1 /= 2
-                    assert original.get_pixmap(clip=area).samples == src[0].get_pixmap().samples
+                    _check_original_pixels(src, pdf, page, first, layout)
+
+
+def _check_original_pixels(src, pdf, page, first, layout):
+    original = pdf[1 if first else 0] if layout == "alternating" else page
+    area = original.rect
+    if layout != "alternating":
+        if first:
+            area.x0 = area.x1 / 2
+        else:
+            area.x1 /= 2
+    assert original.get_pixmap(clip=area).samples == src[0].get_pixmap().samples
 
 
 @pytest.mark.parametrize("mode", ["success", "one_missing_tag"])
@@ -721,7 +725,7 @@ def test_dense_styles_repeated_text_and_opposite_colors(tmp_path, backend, model
 def test_unmatched_glyphs_cannot_silently_lose_styles(
     tmp_path, backend, model, monkeypatch, strict
 ):
-    from pdftrans.engine.babeldoc.rendering import PageEmphasis
+    from pdftrans.engine.babeldoc.compatibility.rendering import PageEmphasis
 
     monkeypatch.setattr(PageEmphasis, "_rewrite", lambda self, data, *args: data)
     backend[0].translate = localize_styles
