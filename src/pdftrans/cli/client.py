@@ -10,11 +10,12 @@ import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import get_args
 
 import httpx
 
 from pdftrans.config.models import http_base_url, valid_header_token
-from pdftrans.engine.models import TERMINAL, Result
+from pdftrans.engine.models import TERMINAL, Result, Status
 from pdftrans.storage.outputs import publish_outputs
 
 
@@ -66,6 +67,62 @@ def endpoint_notice(api: httpx.Client, options: dict) -> list[str]:
     return notices
 
 
+def _stream_job(api: httpx.Client, path: str, job: dict, progress) -> dict | None:
+    # The service sends one complete JSON snapshot per SSE data line.
+    cursor = job.get("seq")
+    if type(cursor) is not int:
+        return None
+    with api.stream("GET", path + "/events", headers={"Last-Event-ID": str(cursor)}) as stream:
+        stream.raise_for_status()
+        if not stream.headers.get("content-type", "").lower().startswith("text/event-stream"):
+            return None
+        for line in stream.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            try:
+                snapshot = json.loads(line[5:])
+            except (ValueError, RecursionError):
+                return None
+            if (
+                not isinstance(snapshot, dict)
+                or snapshot.get("id") != job["id"]
+                or type(snapshot.get("seq")) is not int
+                or snapshot.get("status") not in get_args(Status)
+                or not isinstance(snapshot.get("stage"), str)
+                or type(snapshot.get("progress")) not in (int, float)
+            ):
+                return None
+            if snapshot["seq"] <= cursor:
+                continue
+            cursor = snapshot["seq"]
+            if snapshot["status"] in TERMINAL:
+                return snapshot
+            progress(snapshot["stage"] or snapshot["status"], snapshot["progress"])
+    return None
+
+
+def _wait_for_job(api: httpx.Client, path: str, job: dict, progress) -> dict:
+    if job["status"] in TERMINAL:
+        return job
+    progress(job["stage"] or job["status"], job["progress"])
+    try:
+        if result := _stream_job(api, path, job, progress):
+            return result
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403):
+            raise
+    except httpx.RequestError:
+        pass
+
+    # A buffering proxy or disconnect must never cause a second submission.
+    while True:
+        job = api.get(path).raise_for_status().json()
+        if job["status"] in TERMINAL:
+            return job
+        progress(job["stage"] or job["status"], job["progress"])
+        time.sleep(1)
+
+
 def run_remote(
     api: httpx.Client,
     source: Path,
@@ -95,10 +152,7 @@ def run_remote(
         )
     path = f"jobs/{job['id']}"
     try:
-        while job["status"] not in TERMINAL:
-            progress(job["stage"] or job["status"], job["progress"])
-            time.sleep(0.4)
-            job = api.get(path).raise_for_status().json()
+        job = _wait_for_job(api, path, job, progress)
     except KeyboardInterrupt:
         try:
             api.post(f"{path}/cancel").raise_for_status()

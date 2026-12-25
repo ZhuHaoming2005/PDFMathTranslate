@@ -236,3 +236,57 @@ def test_invalid_remote_token_not_in_errors(tmp_path, monkeypatch):
     output = invoke(tmp_path, "cache", "stats", "--server", "http://127.0.0.1:7860", code=2)
     assert "Invalid PDFTRANS_TOKEN" in output
     assert token.strip() not in output
+
+
+@pytest.mark.parametrize(
+    "ending",
+    ["complete", "disconnect", "malformed", "invalid_status", "invalid_progress", "unauthorized"],
+)
+def test_remote_wait_resumes_sse_and_falls_back_to_snapshot(ending):
+    import json
+
+    from pdftrans.cli.client import _wait_for_job
+
+    first = {"id": "a", "seq": 4, "status": "queued", "stage": "", "progress": 0}
+    final = {**first, "seq": 6, "status": "completed"}
+    requests = []
+    seen = []
+
+    def handle(request):
+        requests.append(request.url.path)
+        assert request.method == "GET"
+        if request.url.path == "/jobs/a":
+            return httpx.Response(200, json=final)
+        assert request.headers["last-event-id"] == "4"
+        if ending == "unauthorized":
+            return httpx.Response(401)
+        event = json.dumps({**first, "seq": 5, "stage": "translate", "progress": 50})
+        data = f": ping\n\ndata: {event}\n\n"
+        if ending == "complete":
+            # A proxy can replay an older snapshot, including a stale terminal state.
+            data += "data: " + json.dumps({**final, "seq": 4, "status": "failed"}) + "\n\n"
+            data += "data: " + json.dumps(final) + "\n\n"
+        elif ending == "invalid_status":
+            data += "data: " + json.dumps({**final, "status": []}) + "\n\n"
+        elif ending == "invalid_progress":
+            data += (
+                "data: " + json.dumps({**final, "status": "running", "progress": "bad"}) + "\n\n"
+            )
+        elif ending == "malformed":
+            data += "data: not json\n\n"
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text=data)
+
+    with httpx.Client(base_url="http://example.org", transport=httpx.MockTransport(handle)) as api:
+
+        def progress(stage, percent):
+            seen.append((stage, percent))
+
+        if ending == "unauthorized":
+            with pytest.raises(httpx.HTTPStatusError):
+                _wait_for_job(api, "jobs/a", first, progress)
+        else:
+            assert _wait_for_job(api, "jobs/a", first, progress) == final
+            assert seen == [("queued", 0), ("translate", 50)]
+    assert requests == ["/jobs/a/events"] + (
+        [] if ending in {"complete", "unauthorized"} else ["/jobs/a"]
+    )
