@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Deployment and access](deployment.md) · [Configuration](configuration.md)
 
-The server defaults to `http://127.0.0.1:7860`. Paths below are relative to `/api/v1`. Open `/docs` on a running server for the OpenAPI reference. Access depends on the connection, configured tokens and browser session.
+The server defaults to `http://127.0.0.1:7860`. Paths below are relative to `/api/v1`. Open `/docs` on a running server for the OpenAPI reference. The API access rules also cover `/docs`, `/redoc` and `/openapi.json`. Access depends on the connection, configured tokens and browser session.
 
 ## Submit and track a job
 
@@ -47,9 +47,9 @@ Jobs typically progress from `queued` to `running` and then `completed` or `fail
 | Method and path | Behavior |
 | --- | --- |
 | `GET /system` | Version, defaults, upload limits, worker readiness, generation and actual execution providers |
-| `GET /providers` | Adapters, presets and configuration JSON Schema |
+| `GET /providers` | Adapters, presets and configuration JSON Schema. Set `include_schema=false` to omit the schema. |
 | `GET /profiles` | Approved profiles and `has_api_key`. Credentials and variable names are omitted. |
-| `GET /jobs?limit=100` | Newest first by creation time and ID. Limit 500. Filter by `batch_id` and pass the last ID as `before_id` to page through older records while new jobs arrive. |
+| `GET /jobs?limit=100` | Newest first by creation time and ID. Limit 500. Filter by `batch_id` and pass the last ID as `before_id` to page through older records while new jobs arrive. Set `compact=true` to leave page mappings, paragraph IDs and issue lists empty. Fetch individual jobs for the full details. |
 | `POST /jobs` | Submit one PDF. |
 | `GET /jobs/{job_id}` | Details, paragraph checks and itemized usage |
 | `GET /jobs/{job_id}/events` | SSE stream |
@@ -57,7 +57,7 @@ Jobs typically progress from `queued` to `running` and then `completed` or `fail
 | `POST /jobs/{job_id}/retry` | Local admin. Copy the input, resolve credentials again and create a job with `retry_of`. Supports `Idempotency-Key`. |
 | `GET /jobs/{job_id}/artifacts/{kind}` or `HEAD /jobs/{job_id}/artifacts/{kind}` | Retrieve a valid committed `source`, `mono`, `dual` or `glossary` file. PDFs support `?inline=true` and Range. |
 | `GET /batches/{batch_id}` | Total jobs, counts by status, downloads, warnings and itemized usage across the whole batch, including retries. |
-| `GET /batches/{batch_id}/archive` | ZIP of available completed outputs, grouped by job ID |
+| `GET /batches/{batch_id}/archive` | ZIP of available completed outputs, grouped by job ID. Jobs that expire during selection are skipped. Returns 404 if no output remains. |
 | `PUT /profiles/{name}` | Local admin. Create or fully replace a profile. |
 | `DELETE /profiles/{name}` | Local admin. Remove a profile. |
 | `POST /profiles/{name}/test` | Local admin. Send a short, potentially billable request using the worker's quota. |
@@ -66,6 +66,8 @@ Jobs typically progress from `queued` to `running` and then `completed` or `fail
 | `POST /cache/vacuum` | Local admin. Reclaim database space while the worker is idle. |
 
 ### Interpreting results
+
+For validation failures, a 422 response may include an `errors` array with `field` and `code` for up to ten issues. Submitted values are omitted.
 
 A `null` value in `summary.failed` means verification was incomplete. Inspect `summary.failed_ids` and `warnings` for failed paragraphs or missing evidence. `usage` separates `main`, `term`, `fallback` and `retry` requests and includes `unknown_usage` and `cache_hits`. Missing provider token or character counts prevent an accurate cost calculation.
 

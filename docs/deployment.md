@@ -23,8 +23,8 @@ pdftrans serve --host 0.0.0.0 --port 7860 --shared \
 - Binding to a non-loopback address requires `--shared` and a valid member token.
 - The admin token is optional in shared mode. Without one, configure profiles in TOML or with the CLI before startup. Only a local connection can use an administrator token.
 - Restrict access with a firewall or trusted network. Plain HTTP offers no transport encryption. Use a protected tunnel or same-origin TLS on untrusted links. Never proxy a login-free loopback instance to other users.
-- The built-in command disables proxy header inference and checks the direct peer. A reverse proxy connecting over loopback must block remote administration itself. Keep admin tokens private. To serve a path prefix, use an ASGI mount with the correct `root_path`, browser-visible scheme and host. Include the trailing slash on the prefix.
-- The browser uses a same-origin `HttpOnly`, `SameSite=Strict` cookie. Sessions last 12 hours and end on restart. Scripts can use bearer authentication. Keep tokens out of URLs. Set `PDFTRANS_TOKEN` on remote CLI clients.
+- The built-in command ignores forwarded headers. For TLS termination in shared mode, pass `--public-origin https://pdf.example.org` and configure the proxy to set the matching public `Host`, including any nonstandard port. Restrict backend access and reject unexpected hosts at the proxy. Requests for this host use secure cookies and cannot act as local administrators, even through a loopback proxy. To serve a path prefix, use an ASGI mount with the correct `root_path`, browser-visible scheme and host. Include the trailing slash on the prefix.
+- The browser uses a same-origin `HttpOnly`, `SameSite=Strict` cookie. Sessions last 12 hours and end on restart. A new login evicts the oldest session at 1,024 sessions. After ten failed logins within one minute, the server returns HTTP 429 with `Retry-After` until the window ends. This limit applies to the direct peer, so clients behind one proxy share a limit. Scripts can use bearer authentication. Keep tokens out of URLs. Set `PDFTRANS_TOKEN` on remote CLI clients.
 
 ## Docker
 

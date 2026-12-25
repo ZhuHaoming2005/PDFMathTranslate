@@ -15,6 +15,8 @@ Run `pdftrans profile list` before adding a profile to see the default configura
 
 Linux and macOS use `~/.config/pdftrans/config.toml` by default. Set `XDG_CONFIG_HOME` to an absolute POSIX path to move the configuration directory. Windows uses `%APPDATA%\pdftrans\config.toml`. On Linux, XDG variables can also move the workspace and translation cache. Run `pdftrans doctor` to inspect the engine's asset paths.
 
+For a shared server behind a TLS proxy, set `public_origin` in `[app]` to the public HTTPS origin without a path. See [deployment](deployment.md) for the required proxy settings.
+
 ## Saving profiles
 
 Use `schema_version = 1`. Unknown fields and unsupported versions produce errors. The `[defaults]` section sets `lang_in`, `lang_out`, `profile` and `term_profile`. The first profile becomes the default. Use `--default` to choose another.
