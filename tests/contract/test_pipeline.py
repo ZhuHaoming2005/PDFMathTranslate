@@ -272,7 +272,7 @@ def test_in_flight_cache_never_shares_unconfirmed_results(tmp_path, monkeypatch,
         "<style id='9'>能量</style> {v3}",
         "<style id='1'>能量</style></style> {v3}",
         "能量<style id='1'> \u200b </style> {v3}",
-        "{v3}<style id='1'>能量</style>",
+        "<style id='1'>能量 {v3}</style>",
         "<style id='1'>能量</style> {v3} {v3}",
     ],
 )
@@ -290,10 +290,14 @@ def test_style_damage_keeps_usage_but_never_populates_cache(tmp_path, reply):
 
 
 @pytest.mark.parametrize("path", ["plain", "fallback", "batch"])
-def test_preserve_style_and_formula_tokens_despite_quoting_changes(tmp_path, path):
+@pytest.mark.parametrize("reordered", [True, False])
+def test_preserve_style_and_formula_tokens_despite_quoting_changes(tmp_path, path, reordered):
     source = "<style id='1'>energy</style> {v3} <style id='4'>pressure</style>"
     result = '<style id = "1">能量</style > { v 3 } <STYLE id="4">压力</STYLE>'
     expected = "<style id='1'>能量</style> {v3} <style id='4'>压力</style>"
+    if reordered:
+        result = '<STYLE id="4">压力</STYLE> { v 3 } <style id = "1">能量</style >'
+        expected = "<style id='4'>压力</style> {v3} <style id='1'>能量</style>"
     if path == "batch":
         source = "## Here is the input:\n" + json.dumps([{"id": 3, "input": source}])
         result = json.dumps([{"id": 3, "output": result}])
@@ -567,16 +571,24 @@ def test_cancellation_interrupts_wait(tmp_path, when):
         resources.close()
 
 
-def test_timeout_usage_and_total_budget(tmp_path):
+def test_timeout_usage_and_total_budget(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pdftrans.translators import pipeline
+
+    # Spend the budget inside the transport, independent of client startup latency.
+    now = time.monotonic()
+    monkeypatch.setattr(pipeline, "time", SimpleNamespace(monotonic=lambda: now))
+
     def timeout(_):
+        nonlocal now
+        now += 29.9
         raise httpx.ReadTimeout("fixture")
 
     resources = Resources(tmp_path / "cache", transport=httpx.MockTransport(timeout))
     try:
         tracker = JobExecutionTracker()
-        pipe = TranslationPipeline(
-            profile(retry_budget_sec=0.18, retry_limit=5), resources, tracker
-        )
+        pipe = TranslationPipeline(profile(retry_budget_sec=30, retry_limit=5), resources, tracker)
         with pytest.raises(TranslationError, match="timeout"):
             pipe.translate(TranslateRequest("time", "en", "de"))
         assert tracker.snapshot().unknown_usage == 1
@@ -723,3 +735,18 @@ def test_shared_group_honors_stricter_active_limit_and_spacing():
     ):
         pytest.fail("the faster profile bypassed the shared interval")
     assert not manager._bucket("same").active
+
+
+def test_shared_clients_never_replay_provider_cookies(tmp_path):
+    def handler(request):
+        assert "cookie" not in request.headers
+        return httpx.Response(200, headers={"Set-Cookie": "trace=123; Path=/"})
+
+    resources = Resources(tmp_path / "cache", transport=httpx.MockTransport(handler))
+    try:
+        client = resources.client(False)
+        for _ in range(2):
+            client.get("https://example.org/")
+            assert not client.cookies
+    finally:
+        resources.close()

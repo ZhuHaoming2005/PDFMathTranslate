@@ -65,3 +65,20 @@ def test_bad_unicode_only_retries_the_affected_row(bad):
 def test_ambiguous_json_must_not_be_used_for_a_translation(reply):
     with pytest.raises(TranslationError, match="invalid_json_response"):
         validate(batch("source"), TranslateResponse(reply), json_object=True)
+
+
+def test_formula_order_can_change_but_counts_and_containing_styles_cannot():
+    req = TranslateRequest("Apply {v0} to {v1} then {v0}", "en", "zh-CN")
+    assert validate(req, TranslateResponse("对{ V 1 }应用{v0}和{v0}")) == "对{v1}应用{v0}和{v0}"
+    with pytest.raises(TranslationError, match="invalid_placeholders"):
+        validate(req, TranslateResponse("对{v1}应用{v1}和{v0}"))
+
+    source = "<style id='1'>one <style id='2'>two</style></style>"
+    for broken in (
+        "<style id='1'>一</style><style id='2'>二</style>",
+        "<style id='2'>二<style id='1'>一</style></style>",
+        "<style id='1'>一<style id='2'>二</style>",
+        "</style><style id='1'>一<style id='2'>二</style>",
+    ):
+        with pytest.raises(TranslationError, match="invalid_placeholders"):
+            validate(TranslateRequest(source, "en", "zh-CN"), TranslateResponse(broken))

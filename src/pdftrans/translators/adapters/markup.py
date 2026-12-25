@@ -72,5 +72,5 @@ def decode_response(payload: Payload, response: TranslateResponse) -> TranslateR
     parser.close()
     if parser.stack:
         raise TranslationError("invalid_placeholders")
-    # The common validator also checks ID, order, contents and multiplicity.
+    # The common validator also checks IDs, nesting, contents and multiplicity.
     return replace(response, text="".join(parser.parts))

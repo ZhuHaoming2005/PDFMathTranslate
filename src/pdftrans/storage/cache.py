@@ -119,13 +119,15 @@ class TwoTierCache:
         self, key: bytes, *, accept: Callable[[str], bool] | None = None
     ) -> tuple[int, str | None]:
         with self._lock:
-            # An eviction or replacement from the CLI does not advance cache_epoch.
-            # Check before reading L1 so a worker cannot reuse a stale fallback.
-            version = self._data_version()
-            if version != self._version:
-                self._lru.clear()
-                self._version = version
             value = self._lru.get(key)
+            if value is not None:
+                # Only an L1 hit needs a freshness probe. A CLI replacement or
+                # eviction changes data_version without advancing cache_epoch.
+                version = self._data_version()
+                if version != self._version:
+                    self._lru.clear()
+                    self._version = version
+                    value = None
             if value is None:
                 # Read both values from one SQLite snapshot, including on a miss.
                 epoch, value = self._db.execute(

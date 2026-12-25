@@ -3,7 +3,7 @@
 import json
 import re
 import unicodedata
-from itertools import zip_longest
+from collections import defaultdict, deque
 
 from .types import TranslateRequest, TranslateResponse, TranslationError
 
@@ -29,30 +29,50 @@ def valid_text(value: object) -> bool:
     return isinstance(value, str) and not _INVALID.search(value) and has_text(value)
 
 
-def _placeholders(source: str, result: str) -> list[str]:
-    """Return alternating text and original tags. Count text inside each style independently."""
-    pieces: list[str] = []
-    styles: list[tuple[int, int]] = []
-    start = offset = source_runs = target_runs = 0
-    for left, right in zip_longest(_TAG.finditer(source), _TAG.finditer(result)):
-        if (
-            left is None
-            or right is None
-            or left.group("formula", "style") != right.group("formula", "style")
-        ):
+def _tokens(text: str):
+    """Identify tags by type, ID and enclosing style, independent of sibling order."""
+    stack: list[tuple[str, int]] = []
+    visible = offset = 0
+    for match in _TAG.finditer(text):
+        content = text[offset : match.start()]
+        visible += has_text(content)
+        parent = stack[-1][0] if stack else None
+        filled = False
+        if match["formula"]:
+            key = ("formula", match["formula"], parent)
+        elif match["style"]:
+            key = ("open", match["style"], parent)
+            stack.append((match["style"], visible))
+        elif stack:
+            style, start = stack.pop()
+            key = ("close", style, stack[-1][0] if stack else None)
+            filled = visible > start
+        else:
             raise TranslationError("invalid_placeholders")
-        content = result[offset : right.start()]
-        if styles:
-            source_runs += has_text(source[start : left.start()])
-            target_runs += has_text(content)
-        if left["style"]:
-            styles.append((source_runs, target_runs))
-        elif not left["formula"] and styles:
-            before, after = styles.pop()
-            if source_runs > before and target_runs == after:
-                raise TranslationError("invalid_placeholders")
-        pieces.extend((content, left[0]))
-        start, offset = left.end(), right.end()
+        yield key, match, content, filled
+        offset = match.end()
+    if stack:
+        raise TranslationError("invalid_placeholders")
+
+
+def _placeholders(source: str, result: str) -> list[str]:
+    """Restore source spelling while preserving the target language's word order."""
+    expected = defaultdict(deque)
+    for key, tag, _, filled in _tokens(source):
+        expected[key].append((tag[0], filled))
+
+    pieces: list[str] = []
+    offset = 0
+    for key, tag, content, filled in _tokens(result):
+        if not expected.get(key):
+            raise TranslationError("invalid_placeholders")
+        original, required = expected[key].popleft()
+        if required and not filled:
+            raise TranslationError("invalid_placeholders")
+        pieces.extend((content, original))
+        offset = tag.end()
+    if any(expected.values()):
+        raise TranslationError("invalid_placeholders")
     pieces.append(result[offset:])
     return pieces
 

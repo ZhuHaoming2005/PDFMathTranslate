@@ -781,3 +781,38 @@ def test_sdk_stream_early_close_with_real_engine(tmp_path, backend):
 
     asyncio.run(asyncio.wait_for(cancel(), timeout=75))
     assert not list(tmp_path.iterdir())
+
+
+def test_reordered_siblings_keep_their_own_colors(tmp_path, backend, model):
+    import pymupdf
+
+    source = tmp_path / "reordered.pdf"
+    repeated_lines(source)
+
+    def translate(text):
+        return re.sub(
+            r"(<style [^>]+>第一份样品</style>)(<style [^>]+>和</style>)(<style [^>]+>第二份样品</style>)",
+            r"\3\2\1",
+            translate_samples(text),
+        )
+
+    backend[0].translate = translate
+    result = run(
+        tmp_path,
+        backend,
+        model,
+        file=source,
+        strict=True,
+        pages="1",
+        only_selected=True,
+        output="mono",
+    )
+    assert result.status == "completed" and not result.warnings
+    with pymupdf.open(source) as original, pymupdf.open(tmp_path / "staging/mono.pdf") as mono:
+        region = pymupdf.Rect(0, 80, 680, 150)
+        before = _spans(original[0], region)
+        after = _spans(mono[0], region)
+        assert "第二份样品和第一份样品" in "".join(s["text"] for s in after)
+        for word, target in (("first sample", "第一份样品"), ("second sample", "第二份样品")):
+            color = next(s["color"] for s in before if word in s["text"])
+            assert color == next(s["color"] for s in after if target in s["text"])

@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
+from http.cookiejar import CookieJar
 from pathlib import Path
 
 import httpx
@@ -29,6 +30,12 @@ logger = logging.getLogger(__name__)
 
 type BatchHandler = Callable[[TranslateRequest, bytes, Callable[[], str]], str]
 type CachedSingle = Callable[[TranslateRequest, bytes, int, str], None]
+
+
+class _StatelessCookies(CookieJar):
+    def extract_cookies(self, response, request) -> None:
+        # A client is shared across profiles. Provider cookies have no job lifetime.
+        pass
 
 
 class Resources:
@@ -53,7 +60,11 @@ class Resources:
         with self._lock:
             if http2 not in self._clients:
                 self._clients[http2] = httpx.Client(
-                    http1=True, http2=http2, transport=self._transport
+                    http1=True,
+                    http2=http2,
+                    transport=self._transport,
+                    cookies=_StatelessCookies(),
+                    limits=httpx.Limits(max_connections=256, max_keepalive_connections=64),
                 )
             return self._clients[http2]
 
