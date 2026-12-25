@@ -59,6 +59,19 @@ def main():
         def fixture():
             return {"endpoint": url}
 
+        @parent.get("/fixture/mixed")
+        def mixed():
+            import pymupdf
+            from fastapi import Response
+
+            with pymupdf.open() as pdf:
+                for number, (width, height) in enumerate(((600, 800), (800, 400), (600, 800)), 1):
+                    page = pdf.new_page(width=width, height=height)
+                    page.insert_text(
+                        (50, 80), f"Example paragraph on page {number} for the reader."
+                    )
+                return Response(pdf.tobytes(), media_type="application/pdf")
+
         @parent.post("/fixture/large")
         def large():
             from pdftrans.config.store import KeyUpdate

@@ -3,6 +3,7 @@ import {
   useRef,
   useEffect,
   useLayoutEffect,
+  useImperativeHandle,
   useMemo,
   useCallback,
   type RefObject,
@@ -19,7 +20,15 @@ import {
 } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { artifact, type Job, type View } from "./api";
-import { mappedViews, pageForView, visibleRange, type PageTarget } from "./mapping";
+import {
+  mappedViews,
+  pageForView,
+  visibleRange,
+  pagePosition,
+  pageOffsets,
+  pageTop,
+  type PageTarget,
+} from "./mapping";
 
 GlobalWorkerOptions.workerSrc = worker;
 const resource = (name: string) => new URL("pdfjs/" + name + "/", document.baseURI).href;
@@ -76,12 +85,16 @@ function Sheet({
   width,
   height,
   offset,
+  index,
+  measure,
 }: {
   pdf: PDFDocumentProxy;
   target: PageTarget;
   width: number;
   height: number;
   offset: number;
+  index: number;
+  measure: (index: number, aspect: number) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { t } = useTranslation();
@@ -97,6 +110,11 @@ function Sheet({
       if (!active) return;
       const base = sheet.getViewport({ scale: 1 });
       const parts = target.side === "full" ? 1 : 2;
+      const aspect = (base.height / base.width) * parts;
+      if (Math.max(1, Math.round(width * aspect)) !== height) {
+        measure(index, aspect);
+        return;
+      }
       const cssScale = Math.min((width * parts) / base.width, height / base.height);
       const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(10_000_000 / (width * height)));
       const viewport = sheet.getViewport({ scale: cssScale * ratio });
@@ -122,7 +140,7 @@ function Sheet({
       canvas.width = canvas.height = 0;
       delete canvas.dataset.rendered;
     };
-  }, [pdf, target.page, target.side, width, height]);
+  }, [pdf, target.page, target.side, width, height, index, measure]);
   return (
     <div className="sheet" style={{ top: offset, width, height }} data-page={target.page}>
       {failed && <p>{t("pdfError")}</p>}
@@ -132,13 +150,14 @@ function Sheet({
 }
 
 type Position = { position: number; count: number };
+type Move = (position: number, synced?: boolean) => void;
 interface PaneProps {
   url: string;
   bytes?: number;
   pages?: PageTarget[];
   zoom: number;
   initialPage: number;
-  scroller: RefObject<HTMLDivElement | null>;
+  scroller: RefObject<Move | null>;
   onPosition: (data: Position) => void;
   label: string;
 }
@@ -149,15 +168,20 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
   const [failed, setFailed] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [top, setTop] = useState(0);
+  const pane = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState(new Map<number, number>());
+  const measure = useCallback((index: number, ratio: number) => {
+    setMeasured((previous) => new Map(previous).set(index, ratio));
+  }, []);
   const [aspect, setAspect] = useState(1.4);
   const { t } = useTranslation();
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) =>
       setSize({ width: entry.contentRect.width, height: entry.contentRect.height }),
     );
-    observer.observe(scroller.current!);
+    observer.observe(pane.current!);
     return () => observer.disconnect();
-  }, [scroller]);
+  }, []);
   useEffect(() => {
     let live = true;
     setFailed(false);
@@ -203,28 +227,51 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
   }, [url, pages, bytes, useNative]);
   const count = pdf ? (pages?.length ?? pdf.numPages) : 0;
   const width = Math.max(1, Math.floor((size.width - 32) * zoom));
-  const height = Math.round(width * aspect);
-  const stride = height + 16;
-  const { first, last } = visibleRange(count, top, size.height, stride, top > 0 ? 1 : 0);
+  const offsets = useMemo(
+    () => pageOffsets(count, width, aspect, measured),
+    [count, width, aspect, measured],
+  );
+  const { first, last } = visibleRange(offsets, top, size.height, top > 0 ? 1 : 0);
   const anchor = useRef(initialPage - 1);
+  const silentTop = useRef<number | null>(null);
+  const move = useCallback(
+    (position: number, synced = false) => {
+      anchor.current = position;
+      if (!count || !size.width) return;
+      const box = pane.current!;
+      const target = pageTop(offsets, position);
+      if (Math.abs(box.scrollTop - target) > 0.5) box.scrollTop = target;
+      // Browsers dispatch scroll asynchronously and round to physical pixels.
+      // Ignore only the echo of this write, never the next real user movement.
+      silentTop.current = box.scrollTop;
+      setTop(box.scrollTop);
+      if (!synced) onPosition({ position: pagePosition(offsets, box.scrollTop), count });
+    },
+    [count, size.width, offsets, onPosition],
+  );
+  useImperativeHandle(scroller, () => move, [move]);
   useLayoutEffect(() => {
-    if (!count || !size.width) return;
-    const box = scroller.current!;
-    box.scrollTop = Math.min(count - 1, anchor.current) * stride;
-    setTop(box.scrollTop);
-    onPosition({ position: box.scrollTop / stride, count });
-  }, [count, stride, onPosition, scroller, size.width]);
+    move(anchor.current);
+  }, [move, size.height]);
   return (
     <div
       className="pane"
-      ref={scroller}
-      data-stride={stride}
+      ref={pane}
+      data-stride={offsets[1]}
       aria-label={label}
       onScroll={(e) => {
         if (!count) return;
-        anchor.current = e.currentTarget.scrollTop / stride;
-        setTop(e.currentTarget.scrollTop);
-        onPosition({ position: e.currentTarget.scrollTop / stride, count });
+        const current = e.currentTarget.scrollTop;
+        const echo = current === silentTop.current;
+        silentTop.current = null;
+        if (echo) return;
+        const position = pagePosition(
+          offsets,
+          Math.max(0, Math.min(current, e.currentTarget.scrollHeight - e.currentTarget.clientHeight)),
+        );
+        anchor.current = position;
+        setTop(current);
+        onPosition({ position, count });
       }}
     >
       {failed ? (
@@ -234,7 +281,10 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
       ) : (
         <div
           className="paper"
-          style={{ height: (count - 1) * stride + Math.max(stride + 16, size.height), width: width + 32 }}
+          style={{
+            height: Math.max(offsets[count] + 16, offsets[count - 1] + size.height),
+            width: width + 32,
+          }}
         >
           {size.width > 0 &&
             Array.from({ length: Math.max(0, last - first) }, (_, i) => i + first).map((index) => (
@@ -242,8 +292,10 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
                 key={index}
                 pdf={pdf}
                 width={width}
-                height={height}
-                offset={index * stride + 16}
+                height={offsets[index + 1] - offsets[index] - 16}
+                offset={offsets[index] + 16}
+                index={index}
+                measure={measure}
                 target={pages?.[index] ?? { page: index + 1, side: "full" }}
               />
             ))}
@@ -251,12 +303,6 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
       )}
     </div>
   );
-}
-
-function go(element: HTMLDivElement | null, position: number) {
-  if (!element) return;
-  const target = Number(element.dataset.stride) * position;
-  if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
 }
 
 export default function Reader({ job }: { job: Job }) {
@@ -269,15 +315,15 @@ export default function Reader({ job }: { job: Job }) {
   const [zoom, setZoom] = useState(1);
   const [initialPage, setInitialPage] = useState(1);
   const [pos, setPos] = useState<Position>({ position: 0, count: 0 });
-  const left = useRef<HTMLDivElement>(null);
-  const right = useRef<HTMLDivElement>(null);
+  const left = useRef<Move>(null);
+  const right = useRef<Move>(null);
   const syncLeft = useCallback((state: Position) => {
     setPos(state);
-    go(right.current, state.position);
+    right.current?.(state.position, true);
   }, []);
   const syncRight = useCallback((state: Position) => {
     setPos(state);
-    go(left.current, state.position);
+    left.current?.(state.position, true);
   }, []);
   const source = artifact(job, "source", true);
   const translated = artifact(job, mapped.kind, true);
@@ -306,7 +352,7 @@ export default function Reader({ job }: { job: Job }) {
             className="icon"
             disabled={current <= 1}
             aria-label={t("previous")}
-            onClick={() => go(left.current, current - 2)}
+            onClick={() => left.current?.(current - 2)}
           >
             <ChevronLeft />
           </button>
@@ -326,7 +372,7 @@ export default function Reader({ job }: { job: Job }) {
                 const page =
                   Number.isInteger(value) && value >= 1 && value <= pos.count ? value : current;
                 event.target.value = String(page);
-                go(left.current, page - 1);
+                left.current?.(page - 1);
               }}
             />
             <small>/ {pos.count}</small>
@@ -335,7 +381,7 @@ export default function Reader({ job }: { job: Job }) {
             className="icon"
             disabled={current >= pos.count}
             aria-label={t("next")}
-            onClick={() => go(left.current, current)}
+            onClick={() => left.current?.(current)}
           >
             <ChevronRight />
           </button>

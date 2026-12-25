@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergePage, updateJob, type Job } from "./api";
-import { mappedViews, pageForView, visibleRange } from "./mapping";
+import { mappedViews, pageForView, visibleRange, pageOffsets, pageTop, pagePosition } from "./mapping";
 
 describe("virtual reader", () => {
   it("uses the mono mapping and selected original pages", () => {
@@ -23,14 +23,33 @@ describe("virtual reader", () => {
     expect(mappedViews(job).translated).toEqual([{ page: 3, side: "right" }]);
     expect(mappedViews({ ...job, page_map: [] }).original).toHaveLength(0);
   });
+  it("anchors each pane to the same page fraction across orientation and zoom changes", () => {
+    const sizes = new Map([
+      [1, 0.5],
+      [2, 2],
+    ]);
+    const left = pageOffsets(4, 600, 1.25, sizes);
+    const right = pageOffsets(4, 430, 1.25, sizes);
+    expect(left).toEqual([0, 766, 1082, 2298, 3064]);
+    expect(visibleRange(left, 766, 320, 0)).toEqual({ first: 1, last: 3 });
+    for (const position of [0, 1, 1.25, 2.7, 3, 3.9]) {
+      const logical = pagePosition(left, pageTop(left, position));
+      expect(pagePosition(right, pageTop(right, logical))).toBeCloseTo(position);
+    }
+    expect(pagePosition(left, -15)).toBe(0);
+    expect(pagePosition(left, 4000)).toBe(4);
+  });
   it("bounds both ends and overscans one page", () => {
-    expect(visibleRange(1000, 0, 800, 900, 0)).toEqual({ first: 0, last: 1 });
-    expect(visibleRange(1000, 0, 800, 900)).toEqual({ first: 0, last: 2 });
-    expect(visibleRange(1000, 900, 800, 900)).toEqual({ first: 0, last: 3 });
-    expect(visibleRange(1000, 899100, 800, 900)).toEqual({ first: 998, last: 1000 });
-    expect(visibleRange(12, -1500, 800, 900)).toEqual({ first: 0, last: 2 });
-    expect(visibleRange(12, 19900, 800, 900)).toEqual({ first: 10, last: 12 });
-    expect(visibleRange(0, 3000, 800, 900)).toEqual({ first: 0, last: 0 });
+    expect(visibleRange(pageOffsets(1000, 884, 1, new Map()), 0, 800, 0)).toEqual({ first: 0, last: 1 });
+    expect(visibleRange(pageOffsets(1000, 884, 1, new Map()), 0, 800)).toEqual({ first: 0, last: 2 });
+    expect(visibleRange(pageOffsets(1000, 884, 1, new Map()), 900, 800)).toEqual({ first: 0, last: 3 });
+    expect(visibleRange(pageOffsets(1000, 884, 1, new Map()), 899100, 800)).toEqual({
+      first: 998,
+      last: 1000,
+    });
+    expect(visibleRange(pageOffsets(12, 884, 1, new Map()), -1500, 800)).toEqual({ first: 0, last: 2 });
+    expect(visibleRange(pageOffsets(12, 884, 1, new Map()), 19900, 800)).toEqual({ first: 10, last: 12 });
+    expect(visibleRange(pageOffsets(0, 884, 1, new Map()), 3000, 800)).toEqual({ first: 0, last: 0 });
   });
 });
 it("keeps terminal jobs when a stale list arrives after the SSE event", () => {

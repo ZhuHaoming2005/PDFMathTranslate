@@ -462,3 +462,49 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
   ).json();
   expect(history.filter((j) => j.retry_of === source.id).map((j) => j.id)).toEqual([committed]);
 });
+
+test("mixed page sizes stay aligned and expiry closes the preview", async ({ page, request }) => {
+  const endpoint = (await (await request.get("/fixture")).json()).endpoint;
+  const base = "/tools/pdf/api/v1/";
+  const profile = await request.put(base + "profiles/mixed", {
+    data: { profile: { endpoint, model: "test" } },
+  });
+  expect(profile.ok()).toBe(true);
+  const response = await request.post(base + "jobs", {
+    multipart: {
+      file: {
+        name: "mixed.pdf",
+        mimeType: "application/pdf",
+        buffer: await (await request.get("/fixture/mixed")).body(),
+      },
+      options: JSON.stringify({ profile: "mixed", pages: "1", output: "mono" }),
+    },
+  });
+  expect(response.ok()).toBe(true);
+  const job = base + "jobs/" + (await response.json()).id;
+  await page.goto("/tools/pdf/");
+  const row = page.locator(".job").filter({ hasText: "mixed.pdf" });
+  await expect(row).toHaveAttribute("data-status", "completed", { timeout: 95000 });
+  await row.getByRole("button", { name: "阅读" }).click();
+  const panes = page.locator(".pane");
+  await expect(panes).toHaveCount(2);
+  const next = page.getByRole("button", { name: "下一页" });
+  await expect(next).toBeEnabled();
+  await next.click();
+  for (const pane of await panes.all()) {
+    const sheet = pane.locator("[data-page='2']");
+    await expect(sheet.locator("canvas[data-rendered=true]")).toBeInViewport();
+    expect(await sheet.evaluate((el) => el.clientWidth / el.clientHeight)).toBeCloseTo(2, 1);
+  }
+  await panes.last().evaluate((el) => {
+    el.scrollTop = (el.querySelector("[data-page='3']") as HTMLElement).offsetTop - 16;
+  });
+  await expect(page.getByRole("textbox", { name: "当前页码" })).toHaveValue("3");
+  await expect(panes.first().locator("[data-page='3'] canvas[data-rendered=true]")).toBeInViewport();
+  const snapshot = await (await request.get(job)).json();
+  await page.route(job, (route) =>
+    route.fulfill({ json: { ...snapshot, expired: true, seq: snapshot.seq + 1 } }),
+  );
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(panes).toHaveCount(0);
+});
