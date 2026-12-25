@@ -1,14 +1,47 @@
-# pdfTrans
+<div align="center">
 
-pdfTrans 是面向个人和受信小团队的 PDF 翻译工具。它在本机用 BabelDOC 0.8.2 解析版面、恢复公式和生成 PDF，可输出译文、左右对照和交替对照。浏览器、命令行和 Python SDK 使用同一套配置与核验规则。
+<img src="./docs/images/banner.png" width="320" alt="A scientific paper translated with its formulas intact">
 
-**文档会发往哪里**　原始 PDF 留在运行引擎的机器上。翻译器把段落、上下文和相关术语发给你选定的服务，可能产生费用。使用远程队列时，客户端还会把原始文件和术语表上传到该队列。首次使用需要明确选择服务。使用本机 Ollama 等自托管模型可让文本留在本机。
+<h1 id="title">PDFMathTranslate · pdfTrans 3.0</h1>
 
-3.0 是独立发行线。包名、导入名和命令都为 `pdftrans`。旧版命令参数、配置文件和 Python 接口已移除。可以保留旧环境，用不同的虚拟环境试用新版。历史 PDF 样本位于 [tests/fixtures](tests/fixtures/)。
+[![Python 3.12–3.14](https://img.shields.io/badge/python-3.12%E2%80%933.14-blue)](pyproject.toml)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![Tests](https://github.com/ZhuHaoming2005/PDFMathTranslate/actions/workflows/python-test.yml/badge.svg?branch=work)](https://github.com/ZhuHaoming2005/PDFMathTranslate/actions/workflows/python-test.yml?query=branch%3Awork)
 
-## 开始使用
+[Preview](#preview) · [Installation and Usage](#install) · [Advanced Options](#usage) · [APIs](#downstream) · [Contributing](#conduct)
 
-使用 CPython 3.12～3.14，推荐 3.14.11。已构建的 Wheel 包含完整界面，运行时无需 Node.js。可以在下载 Wheel 的目录执行下列命令。
+</div>
+
+Translate scientific papers and compare them with the originals. pdfTrans uses [BabelDOC](https://github.com/funstory-ai/BabelDOC) 0.8.2 to analyze page layouts, preserve formulas and typeset translated PDFs.
+
+- Read the translation on its own, beside the source, or on alternating pages.
+- Choose a [translation provider](docs/configuration.md#translation-providers) or run a model locally.
+- Use the browser, command line or Python SDK with the same profiles and output checks.
+
+> [!IMPORTANT]
+> Version 3 uses `pdftrans` for the package, command and Python import. Install it in a separate environment if you still use 2.x. Recreate your profiles before translating. The old CLI flags, configuration files and Python interfaces are incompatible with 3.0.
+
+<h2 id="preview">Preview</h2>
+
+![A bilingual PDF showing bold, italic and colored phrases and a formula in Chinese and English](docs/measurements/rich-text.png)
+
+This [test document](tests/fixtures/styles.pdf) uses repeated phrases with different styles. The [browser reader](docs/measurements/rich-reader.png) can synchronize the source and translation when the page mapping is reliable.
+
+<h2 id="demo">Online Service</h2>
+
+Run `pdftrans serve` to open a local translation service, or connect to a [trusted team server](docs/deployment.md#one-trusted-team). You choose the translation endpoint before submitting your first document.
+
+**Where your data goes.** The engine processes the PDF on the machine running pdfTrans. The provider receives text, context and relevant terminology and may charge for requests. A remote pdfTrans server also receives the original PDF and any glossary you upload. To keep document text on your computer, run both pdfTrans and your model locally.
+
+<h2 id="install">Installation and Usage</h2>
+
+### Installation
+
+1. **[Windows x64](docs/deployment.md#windows-x64-portable-package)** — Extract the portable package and run `pdftrans.cmd`.
+2. **[Docker](docs/deployment.md#docker)** — Build the image and mount a persistent data volume.
+3. **[uv](https://docs.astral.sh/uv/)** — Install a built wheel with CPython 3.12–3.14. The wheel includes the web interface and runs without Node.js.
+
+From the directory containing the 3.0.0 wheel, run the following commands. If you have a source checkout, follow the [build instructions](#conduct) instead.
 
 ```sh
 uv tool install --python 3.14.11 ./pdftrans-3.0.0-py3-none-any.whl
@@ -18,21 +51,17 @@ pdftrans doctor
 pdftrans serve
 ```
 
-打开 [本机工作台](http://127.0.0.1:7860/)，点击“添加服务”，确认目标端点和模型，选择 PDF 并提交。列表会显示进度、警告、每份文档的用量和下载链接。阅读器可在原文、同步双栏和成品之间切换。多个文件分别排队，并可按批次下载 ZIP。
+The first warmup downloads models and fonts. For offline setup, run `pdftrans assets export ./assets` on a connected machine. Copy the directory to the target machine, run `pdftrans assets import ./assets` and check `pdftrans doctor`. Use matching engine assets. Remote translation still requires access to the provider.
 
-首次预热会下载模型和字体。如机器不能联网，在联网机器上执行 `pdftrans assets export ./assets`，复制整个目录后在目标机执行 `pdftrans assets import ./assets`，再运行 `pdftrans doctor`。离线包对应精确的引擎资产版本。使用远程翻译服务仍然需要连接相应端点。
+### Usage
 
-**扫描件**　纯图片页需要本机 Tesseract 语言数据。例如英文本可安装 `tesseract-ocr-eng` 或让 `TESSDATA_PREFIX` 指向含 `eng.traineddata` 的目录。`--ocr auto` 为默认值。`on` 会关闭富文本翻译，`off` 遇到纯扫描文档会报告缺少文字层。
+#### Web interface
 
-**保留富文本**　有文字层的论文建议保留默认 `--ocr auto`。程序会逐段核对粗体、斜体和文字颜色。目标字体缺少对应字形时，可能使用同系列字体子集、描边或倾斜。无法可靠定位的段落会在任务详情中列出。修复前生成的文件需要重新翻译，旧缓存不会用于新请求。
+Open [the local workspace](http://127.0.0.1:7860/), add a provider profile and confirm its endpoint and model. Select one or more PDFs and submit them. Each file gets a separate job with progress, warnings and usage. Download individual results or a batch ZIP.
 
-**减少重复翻译**　同一进程会合并同时到达的相同单条请求。批次里只有个别行丢失标记时，程序会在编号和结构可靠的情况下只重译受损行。后续卷可以复用逐段验收通过的结果，跨任务复用还要等整份 PDF 核验通过。每次都要求上下文、段落及标记一致。启用自动术语提取时，还会复用经提取记录和术语表核对的结果。处理敏感文档可用 `--no-cache` 跳过这些缓存。
+#### Command line
 
-默认保留原有提示词。首次翻译也想节省输入时，可在服务设置中去掉批量 JSON 的缩进和多余空格。提示词的格式变化可能影响实际模型的措辞。详见[用量对照和适用边界](docs/tokens.md)。
-
-## 命令行
-
-例如本机 Ollama 已提供 `qwen3:8b` 时可以使用下面的配置。示例不会安装或下载该语言模型。
+If Ollama already serves `qwen3:8b` on this machine, save it as the default profile. These commands assume you have the example PDFs in your working directory.
 
 ```sh
 pdftrans profile set local --preset ollama --model qwen3:8b --default
@@ -41,7 +70,7 @@ pdftrans run paper.pdf -o ./translated --lang-in en --lang-out zh-CN --strict
 pdftrans run a.pdf b.pdf -o ./translated --pages 1,3-5 --only-selected --mode dual --dual-layout alternating
 ```
 
-使用云端服务前，先在运行 pdfTrans 的进程环境中设置供应商密钥。命令里只填写变量名。显式测试会发送一句短文本。
+For a cloud provider, set its API key in the environment of the process that runs the translation. Pass only the variable name to pdfTrans. The explicit profile test sends a short sentence. The final translation example requires a [UTF-8 glossary](tests/fixtures/terms.csv).
 
 ```sh
 pdftrans profile set research --preset deepseek --api-key-env DEEPSEEK_API_KEY
@@ -50,14 +79,29 @@ pdftrans run paper.pdf -p research --extract-terms --glossary terms.csv --no-cac
 pdftrans run --help
 ```
 
-- `--mode both` 为默认值。`mono` 仅生成译文，`dual` 仅生成双语版。默认保留未选页面，页码从 1 开始。
-- 输出文件采用 `paper.mono.pdf`、`paper.dual.pdf` 等名称。同一篇的任一文件重名时，整组使用同一个 `-1`、`-2` 等后缀，保留先前的输出。
-- 普通模式会列出未译段落及其编号。`--strict` 在出现失败段落、公式或样式丢失、服务全部原样返回或缺少核验证据时阻止发布。术语提取失败单独警告。CLI 会继续处理后续文件，有失败或部分失败时返回非零退出码。
-- 本地 CLI 和 SDK 直接执行，输出不受服务端清理策略影响，各自单独限流。使用 `pdftrans run paper.pdf --server http://127.0.0.1:7860 -o ./out` 可共享队列和配额。鉴权令牌由客户端环境变量 `PDFTRANS_TOKEN` 提供。
+The default output files are `paper.mono.pdf` and `paper.dual.pdf`. If either name is taken, pdfTrans adds the same suffix, such as `-1`, to the whole set. A failed or partially failed file produces a nonzero exit code after the CLI finishes the remaining files.
 
-## Python SDK
+<h2 id="usage">Advanced Options</h2>
 
-在应用的 Python 环境中安装同一个 Wheel。下面的例子使用已保存的默认服务。
+| Goal | Option | Effect |
+| --- | --- | --- |
+| Choose the output | `--mode mono`, `dual` or `both` | Generate only the translation, only the bilingual PDF or both (default). |
+| Change the bilingual layout | `--dual-layout alternating` | Alternate pages. The default is `side_by_side`. Add `--translation-first` to reverse the order. |
+| Translate selected pages | `--pages 1,3-5 --only-selected` | Page numbers start at 1. Omit `--only-selected` to keep other pages in the output. |
+| Preserve emphasis | `--ocr auto` (default) | Check bold, italic and color where the source provides evidence. Forced OCR disables rich-text translation. |
+| Reject incomplete translations | `--strict` | Withhold output on failed paragraphs, lost formulas or styles, wholly unchanged translations or incomplete verification. Term extraction failures remain warnings. |
+| Reduce repeated requests | Leave caching enabled | Reuse matching, verified translations. See [token usage](docs/tokens.md) for limits and optional compact JSON. |
+| Bypass local translation reuse | `--no-cache` | Skip translation and term caches for this job. Server file retention still applies. |
+
+Scanned pages require [Tesseract language data](docs/configuration.md#ocr). For English, install `tesseract-ocr-eng` or point `TESSDATA_PREFIX` to the directory containing `eng.traineddata`. For born-digital papers, review any flagged paragraphs in the job details. To apply style fixes to an older PDF, translate the source again.
+
+See [configuration and providers](docs/configuration.md), the [sample TOML](docs/config.example.toml) and `pdftrans run --help` for more options.
+
+<h2 id="downstream">Secondary Development (APIs)</h2>
+
+### Python SDK
+
+Install the wheel in your application's environment. This example uses your saved default profile.
 
 ```python
 from pdftrans import translate
@@ -69,9 +113,9 @@ if __name__ == "__main__":
         print(item.filename)
 ```
 
-多文件可从 `pdftrans` 导入 `DirectRunner`，用 `with DirectRunner() as runner` 复用版面模型，逐次调用 `runner.run(...)`。如果当前进程只用于翻译，可传入 `release_memory=True`，逐篇释放进程内的 PDF 图像缓存。多文件 CLI 默认启用此选项。
+For several documents, import `DirectRunner` and call `runner.run(...)` inside `with DirectRunner() as runner:` to reuse the layout model. In a dedicated translation process, `DirectRunner(release_memory=True)` releases PDF image caches between documents. The multi-file CLI enables this option.
 
-在异步程序中使用 `translate_stream`。提前退出时用 `aclosing` 触发协作取消并等待资源释放。
+Use `aclosing` with `translate_stream` so that leaving the loop early requests cancellation and waits for cleanup.
 
 ```python
 from contextlib import aclosing
@@ -86,21 +130,27 @@ async def run():
             print(event.stage, event.progress)
 ```
 
-引擎保存文档时可能派生子进程，请保护脚本主入口。SDK 尊重宿主程序的多进程设置。Linux 上使用 Python 3.12 或 3.13 的多线程应用，建议在程序入口及创建线程之前调用 `multiprocessing.set_start_method("forkserver")`。
+Guard your script's entry point because saving a PDF may start child processes. The SDK respects the host's multiprocessing settings. On Linux with Python 3.12 or 3.13, consider calling `multiprocessing.set_start_method("forkserver")` before starting threads.
 
-## 部署和开发
+### HTTP API
 
-| 目的 | 指南 |
-| --- | --- |
-| 配置、环境变量、服务端点、缓存与 OCR | [配置与翻译服务](docs/configuration.md) · [示例 TOML](docs/config.example.toml) |
-| 团队权限、Docker、Windows 绿色包 | [部署指南](docs/deployment.md) |
-| HTTP 提交、幂等、事件、Range、重试 | [服务 API](docs/api.md) |
-| 代码结构、结果裁决、故障恢复 | [架构与维护](docs/architecture.md) |
-| 减少重复请求、用量与缓存范围 | [LLM Token 用量](docs/tokens.md) |
-| 实测平台、样本、性能、测试与发布 | [验收记录](docs/validation.md) |
-| 设计逐项复查、富文本修复及已知边界 | [重构复查](docs/refactoring-audit.md) |
+Local CLI and SDK calls manage their own quotas and output files. To use a shared queue and quota, run `pdftrans run paper.pdf --server http://127.0.0.1:7860 -o ./out`. Set `PDFTRANS_TOKEN` on clients that need authentication. The [HTTP API guide](docs/api.md) covers uploads, progress events, retries and downloads.
 
-从源码开发需要 [uv](https://docs.astral.sh/uv/) 0.14.0、Node.js 26.15.1 和 npm 12.2.3。仓库根目录下运行如下命令。
+<h2 id="langcode">Language Codes</h2>
+
+The defaults are English (`en`) to Simplified Chinese (`zh-CN`). Set `--lang-in` and `--lang-out` to change them. Other examples include `zh-TW`, `ja`, `ko`, `de` and `fr`. The [language mapper](src/pdftrans/config/languages.py) normalizes aliases and converts tags for each provider. Check that your model supports the language pair.
+
+<h2 id="acknowledgement">Acknowledgements</h2>
+
+- [PDFMathTranslate 1.x](https://github.com/Byaidu/PDFMathTranslate) and [PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next) for the earlier releases.
+- [BabelDOC](https://github.com/funstory-ai/BabelDOC), [DocLayout-YOLO](https://github.com/opendatalab/DocLayout-YOLO) and [BabelDOC Assets](https://github.com/funstory-ai/BabelDOC-Assets) for PDF translation, layout analysis and fonts.
+- [PyMuPDF](https://github.com/pymupdf/PyMuPDF), [Tesseract](https://github.com/tesseract-ocr/tesseract) and [PDF.js](https://mozilla.github.io/pdf.js/) for PDF processing, OCR and browser rendering.
+
+pdfTrans is distributed under the [GNU AGPL v3](LICENSE) without warranty. Third-party components and assets retain their own licenses.
+
+<h2 id="conduct">Before You Submit Code</h2>
+
+The development build uses uv 0.14.0, Node.js 26.15.1 and npm 12.2.3. From the repository root, run the following commands.
 
 ```sh
 uv sync --locked
@@ -111,6 +161,16 @@ cd ..
 uv run --locked pdftrans serve
 ```
 
-生成可分发文件前先完成前端构建，然后执行 `uv run --locked python scripts/check_dist.py`。更多测试命令参见[验收记录](docs/validation.md)。
+Stop the server before running `uv run --locked pytest -q`. Build the frontend before running `uv run --locked python scripts/check_dist.py` to verify the packages.
 
-本项目按 [GNU AGPL v3](LICENSE) 分发。PDF 内核来自 [BabelDOC](https://github.com/funstory-ai/BabelDOC)，阅读器使用 [PDF.js](https://mozilla.github.io/pdf.js/)。第三方组件和资产遵循各自许可。
+- [Architecture and maintenance](docs/architecture.md) explains how jobs run and how pdfTrans verifies output.
+- [Validation and reproduction](docs/validation.md) lists test commands, platform coverage and measurements.
+- [Refactoring review](docs/refactoring-audit.md) records design decisions, style repairs and known limits.
+
+<h2 id="contrib">Contributors</h2>
+
+Thanks to the [contributors](https://github.com/ZhuHaoming2005/PDFMathTranslate/graphs/contributors) who built and tested PDFMathTranslate. When reporting a problem, include the version, platform and steps to reproduce it. Remove credentials and confidential document text.
+
+<h2 id="star_hist">Star History</h2>
+
+[View the repository's star history](https://star-history.com/#ZhuHaoming2005/PDFMathTranslate&Date)

@@ -1,54 +1,54 @@
-# 如何减少 LLM Token 用量
+# Reducing LLM token usage
 
-[配置说明](configuration.md) · [实现与缓存](architecture.md) · [验收记录](validation.md)
+[Configuration](configuration.md) · [Cache implementation](architecture.md#caching-and-upgrades) · [Validation](validation.md)
 
-## 哪些操作能保持同一份译文
+## How to keep an existing translation
 
-服务端还保留着满意的译文时，直接下载该任务的成品即可，无需再次翻译。提交后断线可用任务 ID 查询进度，或用原 `Idempotency-Key` 和相同请求重连，避免创建第二个任务。要换单语或双语排版时，程序会重新排版，并尽量复用已验证的文字。仅需要个别页面时可指定 `--pages`。默认保留未选页，`--only-selected` 只输出选中页。
+**Download the completed file again** if it is still available. After a disconnect, look up the job ID or resubmit the identical request with its original `Idempotency-Key`. Both avoid starting a second job. Changing mono or bilingual layout requires typesetting again, but verified text may be reusable. To translate fewer pages, use `--pages`. Add `--only-selected` to omit the remaining pages from the output.
 
-| 场景 | 默认行为 | 为什么还可能收费 |
+| Situation | Default behavior | When more calls may be needed |
 | --- | --- | --- |
-| 相同单条请求同时到达 | 同一进程、同一缓存代次中，一个调用先发出请求。其他调用等待已提交的译文，不占用网络并发位。首个调用失败或取消，仍需翻译的调用方选出一个继续请求 | 重新请求、缓存无法写入、缓存被清空或该任务指定了 `--no-cache` |
-| 再次翻译同一批段落 | 对整批请求计算摘要。引擎逐段接受且 PDF 检查通过后，保存有序的译文和已验收的回退行引用。命中时按原编号还原，再检查每个占位符和样式 | 端点、模型版本、语言、术语摘要、标题上下文、顺序、版面标签、样式标记或有效模型参数变化。原文相同也可能需要另译 |
-| 同一个任务里，后续卷出现完全相同的批次 | 在每卷清理前核对每行的源文、译文、标记与回退状态。同一任务的后续卷可在内存中复用已验收的批次，复用后仍逐行检查 | 前一卷尚未验收、当前卷的请求上下文变化、清空缓存或使用 `--no-cache` |
-| 一批只有个别段落为空、过短或标签损坏 | 结构、数量与编号全部可靠时，交给 BabelDOC 单独重译受损段落。拒收的内容不写入缓存。单独重译成功并通过验收后，可在相同批次中引用这份译文 | 结构错误、错号、缺行、截断或全部无效时仍须整批回退。任何一行没有足够证据，或引用的译文已过期、被替换或被淘汰，整批重新请求 |
-| 服务明确使用 JSON 对象模式 | 允许唯一外层字段 `translations`、`items` 或 `results` 中的数组。行号、顺序、内容与标记逐项检查 | 多余字段、歧义或内容损坏仍按失败处理 |
-| 启用自动术语提取后再次翻译 | 提取请求完全相同时，复用与引擎记录和术语表一致的结果。合法空列表也可以复用 | 上次提取失败、术语不在原文中、词形经归一化才匹配、译词被引擎舍弃或术语服务配置发生变化 |
-| 编辑手动词表 | LLM 按每次提示词中实际生效的词条复用。新增无关词不会让其他请求失效 | 命中的译词、表名或顺序改变了提示词。单条机器翻译仍按整个文件隔离 |
+| Identical individual requests arrive together | One caller sends the request per process and cache generation. Others wait for a committed result without using network slots. One can take over if the first fails or cancels. | Failure, unwritable cache, cache clear or `--no-cache` |
+| A batch repeats | Hash the entire request. After paragraph acceptance and PDF checks, store ordered translations and verified fallback references. Restore IDs and recheck markers on read. | Endpoint, model revision, language, terms, heading context, order, layout, styles or effective parameters changed. |
+| A later part repeats an earlier batch | Before cleanup, check every row's source, target, markers and fallback status. Reuse accepted batches in memory and validate each row again. | Pending acceptance, changed context, cache clear or bypass |
+| A few rows are empty, too short or have broken tags | If structure, count and IDs are reliable, BabelDOC retries only damaged rows. Accepted replacements can be referenced later. Rejected content stays out of the cache. | Bad IDs, missing rows, truncation, malformed structure or total failure require full fallback. Missing evidence or expired, replaced or evicted references force a fresh batch. |
+| JSON object mode | Accept a single wrapper field named `translations`, `items` or `results`. Check IDs, order, content and markers. | Extra fields, ambiguity or damaged content |
+| Automatic term extraction repeats | Reuse identical requests with matching engine records and glossary evidence, including verified empty lists. | Previous failure, absent source terms, matches only after normalization, discarded translations or changed extractor settings |
+| A manual glossary changes | LLM reuse follows the effective terms in each prompt. Unused new terms leave other calls intact. | A term, glossary name or ordering changes the prompt. Individual MT still uses the whole file digest. |
 
-命中缓存意味着复用先前选定的译文。重新采样可能给出不同的文字。译文核验针对返回结构、排版和可提取文本，不评价语言质量。换模型版本时请更新 `model_revision`。希望每次重新生成，或不允许存储译文时，请用 `--no-cache`。
+A hit reuses the earlier wording. Fresh sampling may produce a different translation. Verification covers response structure, layout and extractable text. Review language quality separately. Update `model_revision` when the model changes. Use `--no-cache` to regenerate text or prevent local translation cache writes.
 
-旧缓存不需要整体清空。读取单段译文时会重新检查可见文字、公式和样式占位符。多个线程遇到同一条不合格记录时，由一个线程负责替换。批量译文和术语使用[同一套记录校验](../src/pdftrans/engine/babeldoc/tracking.py)，遇到重复 JSON 字段会放弃相应的复用证据。已经生成的 PDF 需要重新翻译才会应用新的排版修复。
+You can leave older cache entries in place. Reads recheck visible text, formulas and style placeholders. One thread replaces an invalid individual record. Batch and term checks use a [shared tracking reader](../src/pdftrans/engine/babeldoc/tracking.py) that rejects duplicate JSON fields. To apply typesetting repairs to an existing PDF, retranslate the source.
 
-网络重发和主动重译的区别见[重试接口](api.md#安全地重试任务)。即使使用 `--no-cache`，向服务重发同一个带幂等键的重试命令也只会创建一次任务。
+[Retry idempotency](api.md#retrying-safely) still applies with `--no-cache`. Repeating the same retry request and key creates only one job.
 
-`context_tokens` 只限制实际发给服务的请求。本地已核验的整批译文可以在下调上限后继续使用。缓存未命中时仍检查上限，超过上限的批次可能触发逐段回退。主动调小这个值并不能压缩提示词。
+`context_tokens` limits outgoing requests. Verified batches remain usable after lowering the limit. Misses still face the limit and may trigger individual fallback. Lowering it does nothing to shorten a prompt.
 
-### 批量结果的复用边界
+### Batch reuse requirements
 
-[翻译管线](../src/pdftrans/translators/pipeline.py)不会直接缓存原始批量响应。每份文档的[验收逻辑](../src/pdftrans/engine/babeldoc/accepted.py)会核对以下证据。
+The [pipeline](../src/pdftrans/translators/pipeline.py) stores accepted translations separately from raw provider responses. The [acceptance checks](../src/pdftrans/engine/babeldoc/accepted.py) require the following evidence.
 
-1. 写入跨任务缓存前，`translation.json.zst` 必须覆盖预期页面与分卷。必须存在译文，成品可打开且通过公式、样式、页码及其他检查，任务无告警。
-2. 原生引擎记录的提示词和交回的结果摘要必须与本次回调相符。每批内每个行号恰好出现一次。直接接受的行须无错误，段落原文和最终输出与对应行一致。相同批次出现多次时，每次都需要独立、完整的证据，所有答复必须一致。
-3. [回退行](../tests/unit/test_recovered.py)必须能对应到同一卷内、同一代次、同一翻译管线实际完成的单段请求。原始和带标记的输入都必须相符。引擎须确认单段译文无错误、占位符完整、没有再次回退，且段落最终输出与此次译文一致。至少一行原始输出要么被直接接受，要么由独立重译给出完全相同的结果。
+1. Before cross-job storage, `translation.json.zst` must cover expected parts and pages. At least one paragraph must be translated. Outputs must reopen and pass checks for formulas, styles, mapping and integrity without warnings.
+2. Recorded prompt and returned result digests must match the callback. Every row ID must appear exactly once. Directly accepted rows must be error-free and match the paragraph source and final output. Repeated batches need independent, complete evidence with identical answers each time.
+3. Each [fallback row](../tests/unit/test_recovered.py) must match an actual individual request in the same part, generation and pipeline, including both native and marked inputs. The engine must confirm intact placeholders, no error or further fallback and matching final text. At least one original row must be accepted directly or independently reproduced exactly.
 
-回退行只保留单段缓存键和已验收译文的摘要。读取整批时，重新查找每份单段译文并比较摘要。如果发现缺失或变化，整批重新请求。由此避免把曾被拒绝的译文带到下一份文档。复用后的译文仍由 BabelDOC 判定是否需要再走逐段检查，单段命中也会计入 `cache_hits`。
+Fallback references contain the individual key and accepted translation digest. A missing or changed target invalidates the whole batch on read. BabelDOC can still request individual checks after reconstruction. Those individual hits count toward `cache_hits`.
 
-结果按整批读取。不会把一篇论文的单独一句塞进另一篇的批次，也不会将标题、提示词、原始 HTTP 响应或密钥写入译文记录。普通单条和批量译文都可能含有原文片段。临时跟踪文件可能含有完整上下文，按工作目录的生命周期回收。
+Reuse operates on complete batches. A sentence from one paper cannot be inserted into a different batch. Translation entries exclude headings as separate metadata, prompts, raw HTTP replies and keys. Translations may include source fragments. Temporary tracking files can contain complete context and follow workspace cleanup rules.
 
-批量追踪证据缺失或损坏、相同请求的回调和记录无法对应、单个跟踪文件超过 16 MiB 时，程序会放弃相应复用。每个任务最多登记 4,096 个待确认的批量请求，每卷最多登记 4,096 个不同的单段回退请求。译文、摘要与引用的合计预算为 8 MiB。两级缓存使用同一代次、单条容量和剩余空间检查。显式连接测试始终独立发送。
+Missing, corrupt or unmatched tracking records, or individual files over 16 MiB, prevent the affected reuse. Limits are 4,096 pending batch requests per job, 4,096 distinct individual fallbacks per part and 8 MiB for translations, digests and references combined. Both cache tiers enforce generation, entry size and free-space checks. Explicit profile tests always send a request.
 
-### 自动术语提取
+### Automatic term extraction
 
-`--extract-terms` 默认关闭。开启后，[提取记录核验](../src/pdftrans/engine/babeldoc/terms.py)会独立核对本卷的提示词、实际回复和出现次数。非空词对必须能在本次输入的正文中逐字找到源词，还要同时出现在引擎的词频记录和已选术语表里。跨任务复用前再核对最终导出的 CSV。任一词条未通过，该次提取整体放弃。程序不从不同的提取结果中拼接词表。
+`--extract-terms` defaults to off. [Term verification](../src/pdftrans/engine/babeldoc/terms.py) matches prompts, replies and occurrence counts per part. Each source term must occur literally in the input. Its pair must appear in the engine frequency record and selected glossary. Cross-job reuse also checks the final CSV. A failed pair invalidates that extraction as a whole. Results from separate extractions stay separate.
 
-术语缓存独立于正文缓存。每条记录只保存源词在同一请求中的字符位置、译词和核验摘要。源词与译词相同时，两者都根据位置还原。合法的 `[]` 表示没有术语，重新读取时仍不生成术语文件。没有返回、认证失败、截断和畸形回复都不能当作空列表。仅凭磁盘上没有 CSV，也不能认定结果为空。
+The term cache stores source positions within the same request, translated terms and verification digests. Identical source and target terms are reconstructed by position. A verified `[]` produces no term file, including on replay. Missing replies, authentication failure, truncation, malformed data or an absent CSV cannot establish a valid empty list.
 
-每个任务最多登记 4,096 次提取回调。已核验的术语与摘要预算为 1 MiB，单个证据文件上限为 16 MiB。超限或证据损坏时放弃相关复用，不阻止交付已生成的译文。`--no-cache` 和清空译文缓存同样作用于术语。请留意译词本身仍可能包含原文片段。
+Each job allows 4,096 extraction callbacks and 1 MiB of verified terms and digests. Each evidence file is limited to 16 MiB. Overflow or corrupt records disable reuse for the affected entries while allowing delivery. `--no-cache` and cache clearing also apply to terms. Translated terms can contain source fragments.
 
-## 首次翻译怎样减少输入
+## Reducing input on the first run
 
-在“翻译服务”中展开“重试、配额与模型参数”，勾选“去掉批量提示词中 JSON 的缩进和多余空格”。CLI 可在新服务的选项里设置 `compact_json`。
+In the profile editor, expand the retry, quota and model options and enable compact batch JSON. On the CLI, set `compact_json` on a new profile.
 
 ```sh
 pdftrans profile set compact --preset deepseek --api-key-env DEEPSEEK_API_KEY \
@@ -56,199 +56,192 @@ pdftrans profile set compact --preset deepseek --api-key-env DEEPSEEK_API_KEY \
 pdftrans run paper.pdf -p compact --strict -o ./out
 ```
 
-该选项默认关闭。它只删除批量输入数组及可识别的成对 JSON 示例中，字符串外的格式空白。正文内的空格、换行、Unicode 转义、公式、样式、示例内容、行号、版面标签、术语和指导语都保留。普通单段、术语、机器翻译和无法识别的输入保持原状。JSON 表达的数据相同，但提示词的 Token 序列改变，实际模型仍可能改变措辞或回退率。
+This opt-in setting removes formatting whitespace outside strings in batch arrays and recognized paired JSON examples. It preserves spaces in text, newlines, Unicode escapes, formulas, styles, examples, IDs, layout labels, terms and instructions. Individual calls, term extraction, MT and unrecognized inputs remain unchanged. The JSON values stay the same, but tokenization changes and may affect wording or fallback rates.
 
-**已有缓存时，保持原设置更省。** [切换设置的七轮对照](measurements/tokens-toggle.json)使用启用术语提取的 `academic.pdf`。空缓存下，原格式用 5,844 个模拟 Token，紧凑格式用 5,659 个。已有原格式缓存再切换时，5 批正文需要重发，仍用 3,267 个 Token。3 次术语提取和 3 次单段回退的请求体没有变化，都在本地完成。之后继续使用紧凑格式或切回原格式都不再发送请求。七轮的逐页文字、像素、段落统计和 4 个术语条目一致。
+**Keep the existing setting when a useful cache is warm.** In a [seven-run comparison](measurements/tokens-toggle.json) with terms enabled on `academic.pdf`, cold usage was 5,844 simulated tokens with default formatting and 5,659 with compact JSON. Switching after a default run resent five batches for 3,267 tokens. Three term calls and three individual fallbacks still hit the cache. Repeating either format then sent zero requests. All seven outputs matched in page text, pixels, paragraph counts and four terms.
 
-不需要自动提取术语时保持默认设置。已有术语表可用 `--glossary terms.csv`。术语表、思考模式、分卷大小和最短翻译长度都可能改变结果。不能把减少上下文、跳过短段、关闭回退或限制输出长度当作无损节省。
+Leave automatic extraction off if you only need a supplied `--glossary terms.csv`. Glossaries, thinking mode, part size and minimum text length can change results. Shortening context, skipping short paragraphs, disabling fallback and capping output can affect quality.
 
-## 如何读用量
+## Reading usage
 
-任务详情中 `main`、`fallback`、`retry`、`term` 分别记录正文、逐段回退、重试与术语。`cache_hits` 是本地复用次数，一次整批复用记一次。`cached_tokens` 是服务端报告的缓存输入，通常已包含在输入统计中，不应重复相加或直接当成免费用量。超时等未确认用量另列。实际费用以供应商账单为准。
+Job details separate `main`, `fallback`, `retry` and `term`. Each local callback satisfied from cache adds one `cache_hits` entry, even for a whole batch. Provider-reported `cached_tokens` usually form part of input tokens. Avoid double counting them or assuming they are free. Unconfirmed usage such as timed-out calls appears separately. Use the provider bill for actual cost.
 
-## 实测能省多少
+## Measured savings
 
-以下数字用 `o200k_base` 计算发给本地模拟服务的消息正文和固定回复。不同模型的分词、计费和重新采样结果会变化。这里把输入和输出相加只为比较总量，两者单价通常不同。
+The experiments use `o200k_base` on message bodies and fixed replies from local simulators. Tokenizers, prices and sampling vary by model. Totals combine input and output for volume comparisons only. Their unit prices can differ.
 
-**下调上下文上限后的重复翻译**　[两版实测](measurements/tokens-context.json)各从空缓存开始，在同一个 `DirectRunner` 内用固定中文译文翻译两次 [styles.pdf](../tests/fixtures/styles.pdf)。首次都发送两批，用量均为 1,556 个 Token。第二次只把 `context_tokens` 从未设置改为 96，旧版在查缓存之前就拒绝两批，逐段回退后又发出 4 个请求，输入 969、输出 109。本轮修改后直接复用 2 批，请求和用量均为零。四份成品的提取文字、144 dpi 像素和五处强调样式一致。[原生回归](../tests/babeldoc_bridge/test_engine.py)还覆盖批次内有一行曾单独重译的情况。
+In the [context limit comparison](measurements/tokens-context.json), two builds each translated [styles.pdf](../tests/fixtures/styles.pdf) twice in one `DirectRunner` starting with an empty cache. Both sent two batches for 1,556 tokens initially. Setting `context_tokens` to 96 on the second run previously rejected both batches before lookup and sent four fallback requests (969 input, 109 output). The revised order reused both batches with zero requests. All four PDFs matched in text, 144 dpi pixels and five emphasis spans. [Engine tests](../tests/babeldoc_bridge/test_engine.py) also cover a previously retried row.
 
-[新旧安装包对照](measurements/tokens-comparison.json)覆盖并发未命中、首个响应损坏和批量回复中一行漏标记。第一组的 8 个调用方均收到相同文字和标记。第二组保留首个调用方的真实校验错误，另外 7 个都得到正确结果。第三组绕过缓存，两版均译出 7 段，5 处强调样式通过检查，成品提取文字和 144 dpi 渲染像素一致。
+The [package comparison](measurements/tokens-comparison.json) covered concurrent misses, an invalid first response and a single damaged batch row. All eight callers in the first case received identical marked text. In the second, the first caller retained its validation error and seven succeeded. The third bypassed cache. Both builds translated seven paragraphs and preserved five spans, extracted text and 144 dpi pixels.
 
-| 场景 | 请求次数 | 输入 Token | 输出 Token | 合计降幅 |
+| Scenario | Calls | Input tokens | Output tokens | Total reduction |
 | --- | ---: | ---: | ---: | ---: |
-| 8 个同时到达的相同单段请求 | 8 → 1 | 200 → 25 | 160 → 20 | 87.5% |
-| 同样 8 个请求，首个响应遗漏样式标记 | 8 → 2 | 200 → 50 | 152 → 32 | 76.7% |
-| 两批中只有一行漏了样式标签 | 8 → 3 | 2,720 → 1,504 | 462 → 318 | 42.7% |
+| Eight identical concurrent requests | 8 → 1 | 200 → 25 | 160 → 20 | 87.5% |
+| Same requests, first reply missing markup | 8 → 2 | 200 → 50 | 152 → 32 | 76.7% |
+| One row missing markup across two batches | 8 → 3 | 2,720 → 1,504 | 462 → 318 | 42.7% |
 
-[两份样例的四轮对照](measurements/tokens.json)在同一安装包内分别比较缓存复用和 JSON 压缩。每个样例的四轮结果都通过逐页文字、像素和翻译统计比对。
+[Four runs per fixture](measurements/tokens.json) compared reuse and compaction in one package. Page text, pixels and translation counts matched.
 
-| 样例 | 首次 → 再次请求 | 首次 → 再次总 Token | 关闭缓存时，原格式 → 紧凑格式输入 Token |
+| Fixture | First → repeat calls | First → repeat total tokens | Uncached input, default → compact |
 | --- | ---: | ---: | ---: |
-| `styles.pdf`，1 页 | 2 → 0 | 1,556 → 0 | 1,252 → 1,135（省 9.3%） |
-| `academic.pdf`，3 页 | 8 → 0 | 3,871 → 0 | 3,356 → 3,171（省 5.5%） |
+| `styles.pdf`, 1 page | 2 → 0 | 1,556 → 0 | 1,252 → 1,135 (9.3%) |
+| `academic.pdf`, 3 pages | 8 → 0 | 3,871 → 0 | 3,356 → 3,171 (5.5%) |
 
-富文本样例使用固定中文译文。学术样例特意用“译文 ”加原文作答，容易触发引擎的相似度和长度检查。此前只有从未回退的完整批次能复用，第二轮仍需调用 3 次，消耗 1,867 个模拟 Token。加入回退行核验后，5 批和 3 次逐段回退全部在本地完成。压缩前后的模拟回复、正文和逐段回退输入量相同。两种节省有重叠，百分比不能相加。
+The rich-text fixture used fixed Chinese translations. The academic simulator prefixed the original, often triggering similarity and length checks. Before fallback verification, the repeat still needed three calls and 1,867 simulated tokens. Afterwards all five batches and three individual fallbacks ran locally. Compaction retained the simulated responses and individual inputs. Savings overlap, so the percentages cannot be added.
 
-### 同一缓存目录切换 9 个适配器
+### Nine adapters sharing one cache directory
 
-[协议复用对照](measurements/protocol-cache.json)在独立安装的程序里依次使用 9 个适配器翻译同一页富文本，再以相同顺序重复一轮。所有请求都发往本地模拟端点。三种 LLM 协议都启用了自动术语提取。每次均生成 7 段译文，5 处强调样式通过检查。每个协议第二次生成的文字和 144 dpi 像素均与该协议的第一次输出相同。
+The [protocol comparison](measurements/protocol-cache.json) ran all nine adapters in order twice on one rich-text page from an installed package. The three LLM protocols enabled term extraction. Each run translated seven paragraphs and preserved five styles. Each adapter's second run matched its own first run in text and 144 dpi pixels.
 
-| 协议 | 每种协议首轮实际请求 | 首轮本地命中 | 再次请求 | 再次本地命中 |
+| Protocol | First calls per adapter | First hits | Repeat calls | Repeat hits |
 | --- | ---: | ---: | ---: | ---: |
-| OpenAI 兼容、Azure OpenAI、Anthropic | 3（2 批正文和 1 次术语提取） | 0 | 0 | 3 |
-| DeepL、Qwen MT、Azure MT、腾讯机器翻译、Google、Bing | 3 | 4 | 0 | 7 |
+| OpenAI-compatible, Azure OpenAI, Anthropic | 3 (two batches and one extraction) | 0 | 0 | 3 |
+| DeepL, Qwen MT, Azure MT, Tencent MT, Google, Bing | 3 | 4 | 0 | 7 |
 
-首轮合计发送 27 次请求，第二轮 51 次调用全部在本地完成。不同服务没有共用第一种服务的译文。机器翻译按单段请求，5 行文字的强调范围相同，颜色和字形随原件重新应用，除第一行外都可复用。LLM 的一批里可以包含多行，不能用这 4 次单段命中来推算批量请求的节省比例。
+The first round sent 27 requests. All 51 callbacks in the second ran locally. Providers remained isolated. Five MT rows shared text and emphasis boundaries and could reuse the first translation with each occurrence's own colors and fonts. A batch can contain multiple rows, so four individual hits cannot predict LLM savings.
 
-### 10 篇论文，48 页
+### Ten papers, 48 pages
 
-用本轮重新安装的 Wheel [复测](measurements/review.json)，与下表同口径的首次、再次、禁用缓存和紧凑格式四轮，对每篇核对请求数、用量、文字、144 dpi 像素及段落统计，结果与上轮相同。下调发送上限、重复点击等特殊情形的节省单独统计。
+The [installed wheel retest](measurements/review.json) reproduced the [per-paper results](measurements/tokens-papers.json) for this [paper list](measurements/papers.json). Each paper started with an empty cache and ran four times. Each round translated 671 paragraphs, skipped 363 and recorded zero failures or warnings. Text, 144 dpi pixels and paragraph counts matched across runs. An older build with caching disabled also matched all 48 pages in text and pixels. Lowered limits and repeated submissions were measured separately.
 
-[按篇记录](measurements/tokens-papers.json)使用[论文清单](measurements/papers.json)中的文件。每篇开始前清空译文缓存，依次运行四次。每轮均译出 671 段，正常跳过 363 段，零失败、零告警。逐篇比较提取文字、144 dpi 渲染像素和段落统计，四轮一致。再用优化前的安装包独立翻译同一批论文并禁用缓存，48 页的文字和像素全部匹配。
-
-| 运行方式 | 批量请求 | 单段回退请求 | 本地命中 | 输入 Token | 模拟输出 Token | 合计 |
+| Run | Batches | Fallbacks | Hits | Input | Simulated output | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 默认首次 | 180 | 302 | 5 | 228,976 | 78,938 | 307,914 |
-| 默认再次 | 0 | 0 | 487 | 0 | 0 | 0 |
-| 对照版再次，仅复用未回退的完整批次和单段 | 149 | 0 | 338 | 112,080 | 42,535 | 154,615 |
-| 禁用缓存 | 180 | 307 | 0 | 230,209 | 79,068 | 309,277 |
-| 禁用缓存并压缩 JSON | 180 | 307 | 0 | 221,023 | 79,068 | 300,091 |
+| Default first run | 180 | 302 | 5 | 228,976 | 78,938 | 307,914 |
+| Default repeat | 0 | 0 | 487 | 0 | 0 | 0 |
+| Earlier repeat, only intact batches and individual hits | 149 | 0 | 338 | 112,080 | 42,535 | 154,615 |
+| Cache disabled | 180 | 307 | 0 | 230,209 | 79,068 | 309,277 |
+| Cache disabled, compact JSON | 180 | 307 | 0 | 221,023 | 79,068 | 300,091 |
 
-**首次翻译**的 487 次调用中，5 次单段回退复用了已确认的译文。相对禁用缓存，默认设置节省 5 次请求、1,233 个输入 Token 和 130 个输出 Token，总量减少约 0.4%。其中 `fortin12a.pdf`、`rieck12a.pdf` 和 `zeng12a.pdf` 分别命中 1、2、2 次，其余 7 篇的请求数和用量与禁用缓存时相同。
+- **First run.** Five reused fallbacks saved 1,233 input and 130 output tokens, about 0.4% overall. `fortin12a.pdf`, `rieck12a.pdf` and `zeng12a.pdf` had one, two and two hits respectively. The other seven matched uncached usage.
+- **Repeat.** All 180 batches and 307 individual callbacks ran locally. Parsing, typesetting and verification still ran. Across two translations per paper, simulated usage fell from 618,554 uncached tokens to 307,914 with defaults, about 50.2%.
+- **Fallback verification.** Only 31 batches passed directly. The earlier build resent the 149 that had fallen back. Verified individual references now reconstruct them. Prefixing the original produced unusually frequent fallbacks. Real wording, failure rates, capacity, context and model revisions affect reuse.
+- **Compact input.** Batch input fell from 130,634 to 121,448 tokens, saving 9,186 or 7.0%. Including 99,575 unchanged fallback tokens gives 4.0% overall input savings. The default keeps examples, terms and headings because they affect translation conditions.
 
-**再次翻译**时，180 批和 307 次单段回退都在本地完成，无需发送请求。整个过程仍需解析、排版和核验。按同样的 10 份文件各译两次计算，禁用缓存共用 618,554 个模拟 Token，默认设置共用 307,914 个，约省 50.2%。
+### Repeated pages in one document
 
-**如何省下剩余的 149 次请求**　同一组文件中，31 批直接通过验收，149 批触发过回退。未加入回退行核验的对照版第二轮仍要发送这 149 批。加入核验后，这些批次可以利用逐段重译成功的记录完整还原。本实验使用“译文 ”加原文的固定回复，回退比例偏高。真实服务的措辞、失败率、缓存容量、上下文和模型修订版都会影响命中率。
+The [three-page test](measurements/tokens-repeated.json) repeated `styles.pdf` three times. The earlier version could reuse accepted batches but could not distinguish repeated tracking records. The native engine also removed each part's records before document completion.
 
-**首次输入**的可选压缩省了 9,186 个 Token。批量输入从 130,634 降至 121,448，约省 7.0%。回退输入仍是 99,575 个 Token，计入后总输入降幅为 4.0%。提示词模板和上下文占用也很大，其中包含示例、术语和标题。删去它们会改变翻译条件，程序默认保留。
-
-### 同一文件中有重复页面
-
-把 `styles.pdf` 连续放入同一个 PDF 三次。对照版本已支持复用验收过的批次，但遇到重复请求时无法区分每次的验收记录。分卷时，原生引擎还会在整份 PDF 完成前清理各卷的记录。
-
-| [三页复测](measurements/tokens-repeated.json) | 对照版首次 / 再次请求 | 修正版首次 / 再次请求 | 两轮总 Token |
+| Layout | Earlier first / repeat calls | Revised first / repeat calls | Two-run total tokens |
 | --- | ---: | ---: | ---: |
-| 不分卷 | 5 / 2 | 5 / 0 | 5,485 → 4,187 |
-| 每页一卷 | 6 / 6 | 2 / 0 | 9,336 → 1,556 |
+| One part | 5 / 2 | 5 / 0 | 5,485 → 4,187 |
+| One page per part | 6 / 6 | 2 / 0 | 9,336 → 1,556 |
 
-不分卷时，首次发送的 5 批中有 2 批完全相同。程序独立核对它们的批次编号和每行译文，下一轮可以全部复用。每页一卷时，首卷的两批在后两卷重复。第一轮因此只发送 2 次请求，第二轮 6 批全命中。每轮都译出 21 段，15 处强调样式通过检查，提取文字和 144 dpi 渲染像素逐页匹配。这个特制样例用于隔离复用效果。普通论文分卷可能改变标题和相邻段落等上下文，也可能增加请求次数。
+In one part, two of the five initial batches were identical. Independent checks of group IDs and rows allowed complete reuse on repeat. With one page per part, the last two parts reused both batches from the first. The repeat hit all six. Each run translated 21 paragraphs, preserved 15 emphasis spans and matched page text and 144 dpi pixels. On ordinary papers, splitting can change heading and paragraph context and increase requests.
 
-### 重复页面中又有样式标签损坏
+### Repeated pages with damaged style tags
 
-[回退行复测](measurements/tokens-recovered.json)让模拟服务在每个包含多行和样式标记的批次中，故意删掉一行的标签。BabelDOC 单独重译受损行后，程序把结果与未损坏的对照样例逐页比较。三页样例每轮都译出 21 段、保留 15 处强调样式，文字和像素一致。
+The [fallback test](measurements/tokens-recovered.json) removed tags from one row of each multi-row styled batch. BabelDOC retried damaged rows individually. Each run matched the intact control in 21 translated paragraphs, 15 emphasis spans, text and pixels.
 
-| 运行方式 | 禁用缓存的请求 | 默认首次请求 | 默认再次请求 | 禁用缓存 → 首次 → 再次总 Token |
+| Layout | Uncached calls | First calls | Repeat calls | Total tokens, uncached → first → repeat |
 | --- | ---: | ---: | ---: | ---: |
-| 三页不分卷 | 10 | 7 | 0 | 5,517 → 4,657 → 0 |
-| 每页一卷 | 9 | 3 | 0 | 5,466 → 1,822 → 0 |
+| Three pages together | 10 | 7 | 0 | 5,517 → 4,657 → 0 |
+| One page per part | 9 | 3 | 0 | 5,466 → 1,822 → 0 |
 
-分卷样例中，首卷发送两次批量请求，单独重译一行。后两卷均能根据已经核验的单段译文还原完整批次。再次运行时，引擎直接接受还原后的结果，只记录 6 次整批命中。
+With separate parts, the first sent two batches and one individual retry. Later parts rebuilt both batches using the verified individual result. On repeat, the engine accepted all six reconstructed batches directly.
 
-### 开启自动提取术语时
+### With automatic term extraction
 
-[术语对照](measurements/tokens-terms.json)中，两版都支持批量译文和回退行复用。对照版每轮都重新提取术语。模拟服务只识别样例中预先指定的四个词，返回固定译词。每组分别比较首次、再次、禁用缓存和禁用缓存并压缩 JSON 的结果。两个版本每组共八份输出，逐页文字、144 dpi 像素、段落统计和按词对排序后的 CSV 条目均相同。
+Both builds in the [term comparison](measurements/tokens-terms.json) reused batches and fallbacks. The earlier build repeated extraction each time. The simulator recognized four predefined terms. Each build ran first, repeat, uncached and uncached compact modes. All eight outputs per case matched in text, 144 dpi pixels, paragraph counts and sorted CSV pairs.
 
-| 样例 | 导出词条 | 对照版首次 / 再次请求 | 新版首次 / 再次请求 | 两轮总 Token |
+| Fixture | Exported terms | Earlier first / repeat calls | Revised first / repeat calls | Two-run total tokens |
 | --- | ---: | ---: | ---: | ---: |
 | `styles.pdf` | 1 | 3 / 1 | 3 / 0 | 2,572 → 2,148 |
 | `academic.pdf` | 4 | 11 / 3 | 11 / 0 | 7,138 → 5,844 |
-| 相同的富文本页重复三次，不分卷 | 1 | 8 / 3 | 8 / 0 | 7,151 → 5,879 |
-| 相同的富文本页重复三次，每页一卷 | 1 | 5 / 3 | 3 / 0 | 4,268 → 2,148 |
+| Three identical pages together | 1 | 8 / 3 | 8 / 0 | 7,151 → 5,879 |
+| Three identical pages in separate parts | 1 | 5 / 3 | 3 / 0 | 4,268 → 2,148 |
 
-前两份文件第二轮各省下 424 和 1,294 个模拟 Token。每页一卷时，首卷的一次提取和两次正文请求即可完成三页，后两卷在本地复用。开启自动提取会改变正文提示词里的术语提示，所以这些数字只在同样开启提取的两版之间比较。
+The first two cases saved 424 and 1,294 simulated tokens on repeat. In separate parts, one extraction and two batches served all three pages. Extraction changes the main prompt, so both sides of this comparison enabled it.
 
-[重复页、自动术语和样式回退的组合测试](measurements/tokens-styles-terms.json)让每个含多行样式的批次漏掉一行标签。三页不分卷时，绕过缓存、首次使用缓存、再次翻译分别发出 13、10、0 次请求。每页一卷时分别为 12、4、0 次，总用量从 7,455 降至 2,485，再降至 0。首卷用一次术语提取、两次批量翻译和一次单段重译完成，后两卷均可复用。两种分卷方式各自与未损坏标签的译本对照，21 段译文、15 处强调、一条导出术语和逐页像素均一致。真实论文的各页内容不同，分卷也可能改变上下文。
+The [combined experiment](measurements/tokens-styles-terms.json) also dropped one row's markup per multi-row styled batch. Uncached, first and repeat calls were 13, 10 and 0 together or 12, 4 and 0 in separate parts. In the latter case totals fell from 7,455 to 2,485 to zero. The first part needed one extraction, two batches and one fallback. Both layouts matched their intact controls in 21 paragraphs, 15 spans, one exported term and page pixels.
 
-### 10 篇论文的术语成本
+### Term costs across ten papers
 
-在前述 48 页论文上[另做四轮对照](measurements/tokens-terms-papers.json)。这次启用自动术语提取，模拟端点把每段输入与 16 个候选词逐个匹配。每篇导出 8 至 13 条，逐篇相加得到 107 条。每轮均译出 671 段，跳过 363 段。各篇的文字、渲染像素和排序后的术语条目在四轮之间一致。
+[Four additional runs](measurements/tokens-terms-papers.json) enabled extraction on the same 48 pages. The simulator checked 16 candidate terms. Each paper exported 8–13 terms, totaling 107. Each round translated 671 paragraphs and skipped 363. Each paper matched across runs in text, pixels and sorted terms.
 
-| 运行方式 | 正文批次 | 单段回退 | 术语请求 | 本地命中 | 输入 Token | 输出 Token | 合计 |
+| Run | Batches | Fallbacks | Extractions | Hits | Input | Output | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 默认缓存首次 | 180 | 302 | 91 | 5 | 315,589 | 83,131 | 398,720 |
-| 默认缓存再次 | 0 | 0 | 0 | 578 | 0 | 0 | 0 |
-| 禁用缓存 | 180 | 307 | 91 | 0 | 316,822 | 83,261 | 400,083 |
-| 禁用缓存并压缩 JSON | 180 | 307 | 91 | 0 | 307,636 | 83,261 | 390,897 |
+| Default first | 180 | 302 | 91 | 5 | 315,589 | 83,131 | 398,720 |
+| Default repeat | 0 | 0 | 0 | 578 | 0 | 0 | 0 |
+| Cache disabled | 180 | 307 | 91 | 0 | 316,822 | 83,261 | 400,083 |
+| Cache disabled, compact JSON | 180 | 307 | 91 | 0 | 307,636 | 83,261 | 390,897 |
 
-术语成本包含两部分。首次处理时，91 次提取消耗 65,135 个模拟 Token。正文及回退时加入术语提示又增加了 25,671 个输入 Token。合计增加 90,806 个，约为这批论文关闭提取时首次用量的 29.5%。第二轮全部复用，连同首次计算，相对两次禁用缓存共节省约 50.2%。
+The 91 extractions used 65,135 tokens. Term hints added another 25,671 input tokens to main and fallback calls. The 90,806 extra tokens represented about 29.5% of initial usage without extraction. Full reuse on repeat saved about 50.2% over two uncached runs.
 
-这组固定回复不会像真实模型那样依据术语改变译法。已有词表且不需要补充新词时，可只传入 `--glossary`。需要提取新词时，应保留此功能，不能从这组数字推断关掉它不会影响译文质量。
+Fixed replies could not measure how terms influence a real model's choices. Use only `--glossary` if you already have all needed terms. Keep extraction enabled when you need new ones.
 
-### 编辑手动词表
+### Editing a manual glossary
 
-[两版安装包对照](measurements/tokens-glossary.json)使用同一份三页 `academic.pdf`。手动词表 `terms.csv` 起初包含 `energy`、`field` 和 `Heat`。先新增本篇没有的 `asteroid`，再把 `Heat` 的译词从“热量”改成“热能”。本组模拟服务遇到包含 `Heat` 的词表行时，实际替换标题和正文的相关文字。开启自动提取时，服务另外提取 `Fluid`、`Wave` 和 `transfer`。
+The [package comparison](measurements/tokens-glossary.json) used the three-page `academic.pdf` with `energy`, `field` and `Heat` in `terms.csv`. It added an unused `asteroid` entry, then changed the Chinese translation of `Heat`. The simulator applied it to headings and body text and optionally extracted `Fluid`, `Wave` and `transfer`.
 
-| 词表改动 | 自动提取 | 旧版 → 新版请求数 | 旧版 → 新版总 Token | 新版实际重发 |
+| Change | Extraction | Earlier → revised calls | Earlier → revised tokens | Revised requests |
 | --- | --- | ---: | ---: | --- |
-| 新增未使用词 | 关 | 7 → 0 | 4,138 → 0 | 无 |
-| 新增未使用词 | 开 | 10 → 0 | 5,814 → 0 | 无 |
-| 修改第三页用词 | 关 | 7 → 1 | 4,138 → 756 | 1 批正文 |
-| 修改第三页用词 | 开 | 10 → 2 | 5,814 → 1,281 | 1 批正文、1 次术语提取 |
+| Add unused term | Off | 7 → 0 | 4,138 → 0 | None |
+| Add unused term | On | 10 → 0 | 5,814 → 0 | None |
+| Change page-three term | Off | 7 → 1 | 4,138 → 756 | One batch |
+| Change page-three term | On | 10 → 2 | 5,814 → 1,281 | One batch and one extraction |
 
-更改有效词条后，两组分别节省 81.7% 和 78.0%。逐条比较完整的 JSON 请求体，重发的恰好是相对初稿发生变化的请求。第三页出现新译词，前两页的文字和渲染像素未变。三页文字、144 dpi 像素、段落统计和导出词表与绕过缓存的结果一致。重复修改版或恢复初稿均未再发请求。
+Changing the active term saved 81.7% and 78.0% respectively. Only changed JSON bodies were resent. Page three used the new term. Pages one and two retained their text and pixels. All pages matched uncached output in text, 144 dpi pixels, paragraph counts and glossary. Repeating the edit or restoring the original sent no requests.
 
-LLM 的缓存键覆盖完整提示词及其中的术语表。[配置映射](../src/pdftrans/engine/babeldoc/config_mapper.py)不再将整份 CSV 的摘要叠加到这些键里。旧版按文件摘要保存的 LLM 结果首次使用新键时可能需要重译。直接传入文件路径时，文件名可能出现在提示词里。编辑已有词表可保留文件名。若调整后的提示词确实不同，保留整批上下文优先于复用个别句子。
+The [configuration mapper](../src/pdftrans/engine/babeldoc/config_mapper.py) uses the full effective LLM prompt including terms, without adding a separate CSV digest. Old file-based keys may miss once. Keep the glossary filename stable if it appears in prompts. A changed prompt requires its complete batch context.
 
-[服务接口复测](measurements/tokens-glossary-service.json)开启自动提取。首次提交后，从直装 Wheel 的服务切换到源码包重建的服务，保留工作区和译文缓存。更换词表内容需要新的 `Idempotency-Key`，沿用旧键在重启前后都返回 409。新键提交时，首次、添加无关词、修改有效词和绕过缓存依次用 10、0、2 和 10 次请求。四次下载的译文与对应 SDK 结果逐页文字、像素和三条导出术语一致。
+The [service retest](measurements/tokens-glossary-service.json) enabled extraction and switched from a direct wheel to a rebuilt one after submission, keeping workspace and cache. Reusing the original idempotency key with a changed glossary returned 409 before and after restart. With fresh keys, initial, unused-term, active-term and bypass jobs sent 10, 0, 2 and 10 requests. Downloads matched SDK text, pixels and three exported terms.
 
-### 原稿只修改了一个词
+### Changing one word in the source
 
-在 [academic.pdf](../tests/fixtures/academic.pdf) 第三页的文字流中，把 `examines` 替换为 `explores`，其余内容保持不变。用同一个服务先翻译原稿，再翻译修改版。之后重复修改版、绕过缓存重译修改版，最后切回原稿。开启和关闭自动术语提取各使用一份独立缓存。
+The test replaced `examines` with `explores` on page three of [academic.pdf](../tests/fixtures/academic.pdf). The sequence was original, revision, repeated revision, uncached revision and original again. Extraction on and off used independent caches.
 
-| [修改版对照](measurements/tokens-revisions.json) | 禁用缓存 → 复用原稿时的请求数 | 本地命中 | 总 Token | 降幅 |
+| [Revision test](measurements/tokens-revisions.json) | Uncached → reused calls | Hits | Total tokens | Reduction |
 | --- | ---: | ---: | ---: | ---: |
-| 关闭自动提取 | 8 → 1 | 7 | 3,871 → 602 | 84.4% |
-| 开启自动提取 | 11 → 2 | 9 | 5,844 → 1,122 | 80.8% |
+| Extraction off | 8 → 1 | 7 | 3,871 → 602 | 84.4% |
+| Extraction on | 11 → 2 | 9 | 5,844 → 1,122 | 80.8% |
 
-对实际发出的完整 JSON 请求体逐一计算摘要。两组都只发送了原稿中未出现的请求，对应一批两行正文，以及开启提取时的一次术语请求。前两页的文字和像素与原稿译文一致。修改版三页的文字、像素、段落统计和术语表与绕过缓存重译时一致。重复修改版和切回原稿均没有发送请求。
+Full JSON body digests showed only previously unseen calls, one two-row batch and optionally one extraction. The first two pages matched the original translation. The revised PDF matched its uncached control in text, pixels, paragraph counts and glossary. Repeating either version sent no requests. Changes to headings, pagination or paragraph count can affect context on other pages.
 
-这是按请求内容复用的结果。修改标题、改变分页或增减段落时，其他页的上下文和批次组成也可能变化，实际节省比例会随之改变。
+### Restarting, renaming and switching models
 
-### 重启进程、改文件名和更换模型
+[Five CLI runs](measurements/tokens-cli.json) used separate `pdftrans run` processes, one isolated cache shared by direct and rebuilt installations, `styles.pdf` and a simulator that dropped one style marker. Each run checked actual requests against CLI usage.
 
-[五次 CLI 实测](measurements/tokens-cli.json)使用单页 `styles.pdf` 和同一个本地模拟端点，仍故意遗漏一处样式。每次都启动新的 `pdftrans run` 进程，直装和源码重建的两个安装环境共用同一个独立缓存目录。每一轮都核对了服务实际收到的请求数和 CLI 的分项用量。
-
-| 运行顺序 | 请求次数 | 本地命中 | 总 Token | 缓存记录数 |
+| Run in order | Calls | Hits | Tokens | Cache entries |
 | --- | ---: | ---: | ---: | ---: |
-| 版本 v1，首次生成单语 PDF | 3 | 0 | 1,822 | 3 |
-| 换安装环境、改文件名，同时生成单语和双语 PDF | 0 | 2 | 0 | 3 |
-| 添加 `--no-cache` | 3 | 0 | 1,822 | 3 |
-| 仅把 `model_revision` 改为 v2 | 3 | 0 | 1,822 | 6 |
-| 切回 v1，同时生成单语和双语 PDF | 0 | 2 | 0 | 6 |
+| Revision v1, mono | 3 | 0 | 1,822 | 3 |
+| Switch installation, rename file, generate both | 0 | 2 | 0 | 3 |
+| Add `--no-cache` | 3 | 0 | 1,822 | 3 |
+| Change only `model_revision` to v2 | 3 | 0 | 1,822 | 6 |
+| Restore v1 and generate both | 0 | 2 | 0 | 6 |
 
-每轮单语 PDF 的提取文字和渲染像素均相同。两份双语 PDF 的 5 处强调样式也全部通过检查。改文件名本身不会改变缓存键。如果换排版时段落切分或标题上下文随之变化，相关批次仍须重新翻译。
+Mono text and pixels matched throughout. Both bilingual outputs retained all five styles. Renaming the PDF alone leaves keys intact. Layout changes that affect segmentation or heading context can invalidate batches.
 
-### 通过服务提交任务
+### Submitting through the service
 
-[服务端复测](measurements/tokens-service.json)使用独立工作区、一次性缓存和本地翻译端点。开启自动术语提取，并在批量回复中故意省略一处样式标签。第二个任务完成后，关闭直装版本的服务进程，用源码包重建的版本在同一工作区重新启动服务。
+The [service test](measurements/tokens-service.json) used an isolated workspace and cache, automatic extraction and one dropped style marker. After job two, the rebuilt package restarted the service in the same workspace.
 
-| 任务 | 实际请求 | 本地命中 | 模拟 Token |
+| Job | Calls | Hits | Simulated tokens |
 | --- | ---: | ---: | ---: |
-| 首次翻译 | 4 | 0 | 2,485 |
-| 换文件名和幂等键，输出单语与双语 | 0 | 3 | 0 |
-| 重启后用新幂等键提交 | 0 | 3 | 0 |
-| 指定 `no_cache=true` | 4 | 0 | 2,485 |
-| 清空该测试环境的缓存后提交 | 4 | 0 | 2,485 |
+| Initial | 4 | 0 | 2,485 |
+| New filename and key, both outputs | 0 | 3 | 0 |
+| New key after restart | 0 | 3 | 0 |
+| `no_cache=true` | 4 | 0 | 2,485 |
+| After clearing the test cache | 4 | 0 | 2,485 |
 
-首次发送 2 批正文、1 次术语提取和 1 次单段回退。复用时引擎直接接受已还原的两批正文，不再请求单段回退，所以记录 3 次命中。五份单语文件的文字、像素、强调样式和术语表一致。逐次核对事件流和任务详情的用量，并与模拟端点收到的请求比对。
+The first job sent two batches, one extraction and one fallback. On reuse the engine accepted both reconstructed batches directly, so three hits sufficed. All five mono outputs matched in text, pixels, styles and terms. Events and job details agreed with actual requests.
 
-第一次提交后，在任务处理期间、完成后和服务重启后分别用原幂等键重复提交，均返回最初的任务 ID。相同幂等键搭配不同选项返回 HTTP 409。重试提交已有任务可以避免重新排版。使用新键创建的任务会重新处理 PDF，此时才会检查译文和术语缓存。
+Repeating the original key during execution, after completion or after restart returned the same job ID. Different options with that key returned 409. Reusing a job avoids typesetting. A new job processes the PDF again and consults the translation and term caches.
 
-### 命中缓存后还要等多久
+### How long a cache hit takes
 
-[整篇计时](measurements/tokens-wall-time.json)使用三页 `academic.pdf`，开启自动提取术语和严格核验，只输出单语 PDF。用一份纯文字样本预热后，同一 `DirectRunner` 连续生成 9 份 PDF。每轮轮换空缓存、命中和绕过三种模式的先后顺序，空缓存模式开始前清空专用测试缓存。模拟端点每次延迟 250 毫秒，翻译并发为 1。
+The [wall-time test](measurements/tokens-wall-time.json) used three-page `academic.pdf` with strict checks, extraction and mono output. After a plain-text warmup, one `DirectRunner` produced nine PDFs. Each round rotated mode order and cleared the dedicated cache before the cold run. The local simulator delayed each request by 250 ms with concurrency one.
 
-| 模式 | 每次发送 | 每次模拟 Token | 三次耗时中位数 |
+| Mode | Calls per run | Tokens per run | Median of three |
 | --- | ---: | ---: | ---: |
-| 空缓存 | 11 | 5,844 | 13.38 秒 |
-| 全部命中 | 0 | 0 | 10.80 秒 |
-| 绕过缓存 | 11 | 5,844 | 13.99 秒 |
+| Empty cache | 11 | 5,844 | 13.38 s |
+| All hits | 0 | 0 | 10.80 s |
+| Bypass | 11 | 5,844 | 13.99 s |
 
-相比空缓存，全部命中减少约 2.58 秒，约占 19.3%。计时覆盖 `DirectRunner.run` 内的 PDF 解析、翻译、排版、核验、文件发布和清理。计时结束后另核对逐页文字、144 dpi 渲染、段落统计及 4 个词条，9 份结果一致。服务延迟、并行程度和文件复杂度会影响耗时。若不需要重新排版，取回已完成任务的文件还能省去这些本地步骤。
+Full reuse saved 2.58 seconds (19.3%) against a cold run. Timing covered parsing, translation, typesetting, checks, publication and cleanup inside `DirectRunner.run`. Subsequent comparison found matching page text, 144 dpi rendering, paragraph counts and four terms across all nine outputs. Provider latency, parallelism and document complexity affect runtime. Downloading a completed output also avoids the local steps.
 
-## 复现
+## Reproduction
 
-在准备好离线资产的源码目录运行[对照脚本](../scripts/benchmark_tokens.py)。它只向本机模拟端点发送请求，按 `o200k_base` 统计消息正文和模拟回复，排除聊天协议封装及供应商内部推理。报告包含文件名、统计结果和逐页摘要，不保存正文。每轮都核对实际请求、用量分项、逐页文字、144 dpi 渲染像素和段落统计。
+Run the [benchmark](../scripts/benchmark_tokens.py) from a source checkout with offline assets ready. It uses loopback only and counts message bodies and simulated replies with `o200k_base`, excluding chat envelopes and internal reasoning. Reports store filenames, statistics and page digests without body text. Each round checks requests, itemized usage, text, 144 dpi pixels and paragraph counts.
 
 ```sh
 uv run --locked python scripts/benchmark_tokens.py tokens.json
@@ -261,7 +254,7 @@ uv run --locked python scripts/benchmark_tokens.py repeated-styles-terms.json --
 uv run --locked python scripts/benchmark_tokens.py papers.json --directory ./papers
 ```
 
-要复现十篇论文的术语实验，在项目根目录的开发环境中运行以下 Python 代码。它把模拟端点的四个样例词替换为实验使用的 16 个候选词。只修改本次运行的测试数据。
+For the ten-paper term experiment, put the papers in `./papers` and run the following Python script in the development environment from the repository root. It replaces the simulator's four terms with the recorded 16 candidates for this process only.
 
 ```python
 import json

@@ -1,113 +1,113 @@
-# 架构与维护
+# Architecture and maintenance
 
-[返回首页](../README.md) · [HTTP 接口](api.md) · [实测结果与复现方法](validation.md)
+[Home](../README.md) · [HTTP API](api.md) · [Validation and reproduction](validation.md)
 
-## 运行边界
+## Runtime boundaries
 
-| 调用方 | 入口与资源归属 | 取消与输出 |
+| Caller | Entry point and resources | Cancellation and output |
 | --- | --- | --- |
-| 本地 CLI、Python SDK | [DirectRunner](../src/pdftrans/sdk.py) 在调用进程按需加载模型，连续任务复用连接和模型 | 协作取消。私有临时目录位于输出目录内，以独占方式生成新文件，已存在的文件不会被覆盖 |
-| Web、`--server`、外部脚本 | [FastAPI 工厂](../src/pdftrans/server/app.py) 注入服务容器。单个 [JobManager](../src/pdftrans/runtime/job_manager.py) 独占一个工作目录 | 服务持久化队列，支持取消、重试、下载和文件过期。断开浏览器不会取消任务 |
-| 服务端执行 | [SingleWarmWorker](../src/pdftrans/runtime/worker_pool.py) 是一个可派生子进程的常驻进程，同时仅处理一份文档 | 独立通信管道、进程组和任务代次。只有管理器可以发布工作区文件 |
+| Local CLI and SDK | [DirectRunner](../src/pdftrans/sdk.py) loads the model on demand and reuses it and HTTP connections across sequential jobs. | Cooperative cancellation. Private temporary directories sit under the output directory. Exclusive creation preserves existing files. |
+| Browser, `--server` and scripts | The [FastAPI factory](../src/pdftrans/server/app.py) injects services. One [JobManager](../src/pdftrans/runtime/job_manager.py) owns each workspace. | Persistent queue, cancellation, retries, downloads and expiry. Closing the browser leaves jobs running. |
+| Server execution | [SingleWarmWorker](../src/pdftrans/runtime/worker_pool.py) keeps one model resident, can spawn children and processes one document at a time. | Each worker has separate pipes, a process group and a generation number. Only the manager publishes files. |
 
-`import pdftrans` 仅导出版本和延迟加载的 SDK 符号。配置路径计算不创建目录。`--help` 不读取配置，不打开数据库，不探测翻译服务。直接运行与 Web 队列共用引擎和请求实现，可共享磁盘译文缓存。每个进程单独维护内存缓存与配额。直接运行不依赖服务工作区和 `state.db`。
+`import pdftrans` exposes the version and lazy SDK symbols. Resolving paths creates no directories. Help commands avoid configuration, databases and provider requests. Direct execution and the queue share engine and translation code and can share a disk cache. Each process owns its memory cache and quotas. Direct execution works independently of the service workspace and `state.db`.
 
-原文件名过长时，引擎使用工作目录内的短文件名副本，给语言、格式和中间文件后缀留出空间。[本地输出](../src/pdftrans/storage/outputs.py)和下载文件名按 UTF-8 字节数限制在 255 字节以内，保留完整字符和扩展名。同一批成品使用相同的文件名前缀和避让编号。
+For long input names, the engine uses a short working copy to leave room for suffixes. [Local output](../src/pdftrans/storage/outputs.py) and download names fit within 255 UTF-8 bytes, preserving complete characters and extensions. All outputs for a document share a stem and collision suffix.
 
-`src/pdftrans/engine/babeldoc/` 是项目唯一导入 BabelDOC 的包。引擎之外只使用 [领域模型](../src/pdftrans/engine/models.py)、规范化选项、翻译协议和结构化事件。构建时前端与 Python 分开，生产运行时由同一进程托管预构建的静态文件。初次打开工作台只加载提交和队列界面。打开阅读器后才加载 PDF.js。
+Only `src/pdftrans/engine/babeldoc/` imports BabelDOC. Other packages use [domain models](../src/pdftrans/engine/models.py), normalized options, translation protocols and structured events. The frontend builds separately. The server hosts the compiled static files. The initial page loads submission and queue controls, then loads PDF.js when the reader opens.
 
-## 从上传到可下载
+## From upload to download
 
-1. 请求先经过[鉴权守卫](../src/pdftrans/server/auth.py)。非回环监听需要显式共享模式和成员令牌。浏览器写请求校验同源和 CSRF。成员共用队列和账单，可提交、查看和下载。取消与重试由本机管理员管理，见[部署边界](deployment.md)。
-2. 每个请求上传一份 PDF 和可选词表，按块写入 `inputs/<job_id>/` 并计算 SHA-256。服务记录原件大小、哈希和配置身份。`(scope, Idempotency-Key)` 唯一，摘要涵盖 PDF、词表和规范化选项。相同内容返回已提交的同一任务，不同内容返回 409。每次新建、更新和终态提交都在同一 SQLite 事务内追加带序号的事件快照。
-3. 调度器按入队时间选择最早的有效任务。派发前重新解析配置并核对端点、模型和修订版，防止排队时文档被静默改发到另一个端点。Worker 在处理每项任务时创建独立的引擎配置、双桥接、计量器、取消信号和临时目录。HTTP 请求在发送时从进程环境中读取密钥。
-4. Worker 完成翻译、读取各分卷核验证据并重新打开所有 PDF。回报携带任务 ID、尝试号、Worker 代次、清单、页码映射、告警和用量。管理器拒绝旧代次和不匹配的任务。主翻译首个致命错误优先保留。已确认取消的任务不能发布。
-5. 只有仍处于 `running` 的任务可以提交。管理器把完整暂存目录在同一文件系统内原子改名，然后以旧状态和旧序号作为条件更新 SQLite，在同一事务中写入终态、清单、事件序号与事件内容。条件更新或事务失败时删除未引用目录。SQLite 提交之后才唤醒订阅者，推送失败不回滚已发布文件。
-6. 管理器发回释放信号。Worker 清理尝试目录、刷新缓存计数、回收文档内存并上报空闲后才接收下一单。服务在下载前核对已提交的清单、文件类型、大小和有效期。Range 和完整下载持有租约，结束后短时续租。批次 ZIP 仅包含此刻可下载的成品，按任务 ID 分目录。
+1. The [access checks](../src/pdftrans/server/auth.py) enforce shared mode and a member token for non-loopback binding. Browser writes require same-origin and CSRF checks. Members can submit, inspect and download jobs. Only local admins can cancel or retry. See [deployment](deployment.md).
+2. The server streams one PDF and optional glossary into `inputs/<job_id>/`, computing SHA-256 as it writes. It records sizes, hashes and profile identity. The unique pair `(scope, Idempotency-Key)` identifies a submission. Matching PDF, glossary and normalized options return the existing job. A mismatch returns 409. Each state change and its numbered event snapshot share a SQLite transaction.
+3. The scheduler picks the oldest eligible job. Before dispatch it rechecks the endpoint, model and revision to prevent silent rerouting. Each job gets a fresh engine configuration, main and term bridges, usage tracker, cancellation signal and working directory. HTTP requests read credentials from the process environment at send time.
+4. The worker translates, checks each part and reopens all output PDFs. It returns job ID, attempt, worker generation, manifest, page map, warnings and usage. The manager rejects stale or mismatched results, preserves the first fatal main translation error and blocks publication after confirmed cancellation.
+5. Only `running` jobs can publish. The manager atomically renames the staging directory on the same filesystem. It conditions the SQLite update on the previous state and sequence and commits the terminal state, manifest and numbered event together. A failed update removes the unreferenced directory. Notification happens after commit, so a failed notification leaves published files intact.
+6. The manager signals release. The worker clears the attempt directory, flushes cache counters, releases document memory and acknowledges idle before accepting another job. Downloads check the committed manifest, file type, size and expiry. Full and Range reads hold leases with a short grace period. Batch ZIPs group currently available files by job ID.
 
-文件系统改名与数据库事务分别完成。下载只认数据库记录。重启时的双向核对处理两者间发生的崩溃。
+The rename and database commit are separate operations. Downloads trust the database. Startup reconciles the database and filesystem in both directions.
 
-| 目录或文件 | 终态与崩溃恢复 |
+| Location | Lifetime and recovery |
 | --- | --- |
-| `inputs/<job_id>/` | 独立原件和词表，支持重试与原文阅读。启动时校验排队输入，Worker 在发出翻译请求前再次分块核对哈希 |
-| `work/<job_id>/<attempt>/` | 引擎临时数据及 OCR 副本，正常终结、强制终止和启动核对均清理 |
-| `captures/<job_id>/<attempt>/` | 引擎内部阶段数据，包含文本，生命周期同上 |
-| `staging/<job_id>/<attempt>/` | 待发布清单内的文件，核验失败或取消时清除 |
-| `artifacts/<job_id>/<version>/` | 仅保留已提交且未过期的版本。孤立目录清除，已提交但文件缺失的记录标记 `artifacts_missing` |
-| `state.db` | SQLite WAL。遗留 `running`、`cancelling` 进入 `interrupted`，避免自动扣费。仅有效的 `queued` 会重新派发。文件过期后保留任务历史、事件和用量 |
+| `inputs/<job_id>/` | Originals and glossaries support retries and reading. Startup checks queued inputs. The worker rechecks hashes in chunks before translation. |
+| `work/<job_id>/<attempt>/` | Engine scratch data and OCR copies. Removed on completion, forced termination or startup recovery. |
+| `captures/<job_id>/<attempt>/` | Engine stage records can contain document text. They follow the same cleanup rules. |
+| `staging/<job_id>/<attempt>/` | Candidate output files. Removed on cancellation or failed verification. |
+| `artifacts/<job_id>/<version>/` | Only committed, unexpired versions survive. Orphans are removed. Missing committed files trigger `artifacts_missing`. |
+| `state.db` | SQLite WAL. Abandoned `running` and `cancelling` jobs become `interrupted` to avoid repeat charges. Only valid `queued` jobs resume. History, events and usage survive file expiry. |
 
-[状态库](../src/pdftrans/storage/state_db.py) 以 `PRAGMA user_version` 控制升级，版本 1 建立任务和事件表，版本 2 回填批次索引，版本 3 增加到期时间索引，版本 4 增加未过期任务索引。遇到更高版本时拒绝打开。TOML 的 `schema_version` 与数据库版本分别管理。
+The [state database](../src/pdftrans/storage/state_db.py) uses `PRAGMA user_version`. Version 1 creates jobs and events, 2 backfills the batch index, 3 indexes expiry times and 4 indexes unexpired jobs. Newer schemas are rejected. TOML has an independent `schema_version`.
 
-启动时按不变的任务 ID 每次读取最多 64 条未过期记录，读完一批再执行状态变更。过期标志与任务快照、事件在同一事务里修改。这样可以保留未设清理时间的旧任务，同时跳过已回收文件的历史记录。定时清理只查询到期的任务，在发布锁内核对续租并提交过期状态，退出锁后删除文件。暂时无法删除的文件在下一轮重试。
+Startup reads up to 64 unexpired records at a time by immutable job ID before applying changes. Expiry, snapshot and event updates share a transaction. This retains older jobs without a cleanup date and skips expired history. Periodic cleanup queries due jobs, checks renewed leases and commits expiry under the publication lock. File deletion happens outside the lock, with retries on later passes.
 
-## 判断一份 PDF 是否成功
+## How pdfTrans verifies a PDF
 
-引擎的 `finish` 事件只说明文件生成流程已结束。[核验器](../src/pdftrans/engine/babeldoc/verifier.py) 读取每个分卷的 `translation.json.zst`，使用 `pages[].paragraphs[].translation_outcome` 分类，核对页码覆盖范围。Python 3.14 使用 `compression.zstd`，3.12 和 3.13 使用 `backports.zstd`。段落标识为 `分卷号:原文页码:段落标识`，原文页码从 1 开始，分卷号从 0 开始。读取分卷、统计每页结果和重开成品逐页核对时都会响应协作取消。
+The engine's `finish` event marks the end of file generation. The [verifier](../src/pdftrans/engine/babeldoc/verifier.py) reads each part's `translation.json.zst`, classifies `pages[].paragraphs[].translation_outcome` and checks page coverage. Python 3.14 uses `compression.zstd`. Earlier supported versions use `backports.zstd`. IDs follow `part:source_page:paragraph` with zero-based parts and one-based source pages. Cancellation checks run while reading parts, tallying pages and reopening outputs.
 
-| 证据或场景 | 普通模式 | 严格模式 |
+| Evidence | Normal mode | Strict mode |
 | --- | --- | --- |
-| 正文 401、403、404 等致命错误 | 失败，保留首个错误码，无文件 | 同左 |
-| 批次被拒绝，逐段回退成功 | 完成，分别记录回退与重试用量 | 同左 |
-| 部分段落标为 `Failed` | 完成，`partial_failure` 列出数量和标识 | 失败 |
-| 已核验且所有需翻译段落都失败 | `translation_failed`，无文件 | 同左 |
-| 正常跳过短文、公式等 | 计入 `skipped` | 同左 |
-| 专名等原样返回 | 计入 `skipped`，保留 `unchanged_ids` | 同左 |
-| 服务原样返回且没有译出段落 | `translation_unchanged` 警告 | 失败 |
-| 未知结构、证据缺失、分卷不全 | `verification_incomplete`，失败总数为 `null` | `verification_unavailable`，无文件 |
-| 上游标记公式丢失 | `formula_lost` 警告 | 失败 |
-| 译文缺失可核对的样式或无法匹配绘制指令 | `style_lost` 列出段落标识 | 失败 |
-| 自动术语提取异常，正文成功 | 完成并标记 `term_extraction_failed` | 同左 |
-| 合法的空术语数组 | 完成，允许没有术语文件 | 同左 |
+| Fatal main error such as 401, 403 or 404 | Fail with the first code and no output | Same |
+| Successful paragraph fallback after batch rejection | Complete and record fallback and retry usage separately | Same |
+| Some paragraphs marked `Failed` | Complete with `partial_failure`, count and IDs | Fail |
+| Every required paragraph verifiably failed | `translation_failed` and no output | Same |
+| Short text or formulas skipped normally | Count as `skipped` | Same |
+| Unchanged proper names | Count as `skipped` and record `unchanged_ids` | Same |
+| Unchanged responses and no translated paragraphs | Warn with `translation_unchanged` | Fail |
+| Unknown structure, missing records or incomplete parts | `verification_incomplete` with `failed: null` | `verification_unavailable` and no output |
+| Engine reports lost formulas | Warn with `formula_lost` | Fail |
+| Expected emphasis missing or drawing instructions cannot be matched | Report affected IDs with `style_lost` | Fail |
+| Term extraction fails but main translation succeeds | Complete with `term_extraction_failed` | Same |
+| Valid empty term array | Complete without requiring a glossary file | Same |
 
-核验使用原件的选页集合。即便成品保留全文，阶段记录也只能包含实际送入引擎处理的页。每个分卷的页码从 0 开始，按分卷大小还原到原件后必须与选页完全一致。页码越界、重复页、同页重复或缺失的段落编号、互相矛盾的段落结果都会使核验不完整。不同页可以各自从相同段落编号开始。
+The stage records must cover exactly the selected source pages even if the output retains all pages. Local page numbers start at zero in each part. The verifier maps them back using the part size. Out-of-range or duplicate pages, missing or duplicate paragraph IDs on a page, and contradictory outcomes make verification incomplete. Paragraph IDs can repeat on different pages.
 
-严格模式核验执行结果、特定结构和文件完整性。语义、术语准确性及复杂版面仍需要人审。纯扫描页的本地文字层处理及语言数据要求见 [OCR 指南](configuration.md#ocr)。
+Strict mode checks execution, specific structural properties and file integrity. Review meaning, terminology and complex layouts manually. See [OCR](configuration.md#ocr) for image-only pages.
 
-### 富文本和字体
+### Rich text and fonts
 
-1. [预处理](../src/pdftrans/engine/babeldoc/fonts.py)只在工作副本中嵌入需要的标准粗体或斜体，保留原编码、差异字形和宽度表。文件已有内嵌字体时还会核对字体描述符和字形标记。[版面适配](../src/pdftrans/engine/babeldoc/layout.py)只对未旋转、未裁剪且有横排文字的页面检查断词。如果正文框切进一个单词，文字层能证明整行连续，且这一行只有一个检测框，就将边界补到行首或行尾。表格、公式、分栏及跨行框保留引擎判断。
-2. [样式定位](../src/pdftrans/engine/babeldoc/hints.py)按卷读取 `styles.json.zst`。当机器翻译路径、超过 40 个占位符的段落或被合并的字形缺少样式标记时，按源字符位置补齐。先检查样式标记两侧是否漏掉原有的空格。如果引擎生成段落时已丢失空格，只有整段在本页文字层唯一匹配、同一行中两个英文单词的实际间隔符合普通词间距时才补空格。索引建好后释放该卷的文字层记录。相同原文可以复用翻译，颜色和字重仍按原段落分别确定。原生标签原样交还引擎，补充标签只在翻译和校验期间使用。
-3. [适配器](../src/pdftrans/translators/adapters/markup.py)在 DeepL 使用 XML，在 Google、Azure MT 和 Bing 使用 HTML 行内元素。译文必须保留标签顺序、编号、非空内容和公式占位符。[响应校验](../src/pdftrans/translators/validation.py)允许等价的引号及空格变化，失败批次可走单段回退。
-4. [核对排版](../src/pdftrans/engine/babeldoc/styles.py)逐卷释放翻译阶段数据，仅在需要时读取 `typesetting.json.zst`。连续相同样式的字体子集合并计数，分开的强调片段分别核对。正文样式如果出现在原文，译文至少要保留一次。比较时包含原样保留的单词，修复仅作用于可定位的译文字形。原文相同、译文相同但原生标签边界不同的段落分别查找补充样式。证据冲突时报告 `style_lost`。
-5. 能匹配同系列字体时，[单独生成子集](../src/pdftrans/engine/babeldoc/subsets.py)，按译文构建 `ToUnicode` 映射以保持复制和搜索。目标字体缺少对应字形时可在原位使用同色描边和倾斜，保留一份可搜索文本。该过程依赖 0.8.2 的横排 CID 绘制格式。对无法识别的指令、竖排或作用域不明的字形不做猜测性替换。`ocr=on` 按引擎契约关闭富文本路径。
+1. [Font preprocessing](../src/pdftrans/engine/babeldoc/fonts.py) embeds missing standard bold or italic fonts in a working copy, preserving encoding, glyph differences and widths. It checks descriptors and glyph flags for embedded fonts. [Layout repair](../src/pdftrans/engine/babeldoc/layout.py) considers horizontal text on unrotated, uncropped pages. A single body box cutting through a word can extend to a line boundary only when the text layer shows an uninterrupted line with one box. Tables, formulas, columns and multiline boxes retain the engine's layout.
+2. [Style hints](../src/pdftrans/engine/babeldoc/hints.py) read `styles.json.zst` per part and recover missing markers from character positions for MT, merged glyphs and paragraphs exceeding 40 placeholders. The bridge checks spaces around markers. It restores missing spaces only for a unique whole-paragraph match with ordinary same-line English word spacing. It releases the text layer after indexing. Repeated text can share a translation while keeping local weight and color. Native tags return to the engine intact. Supplemental tags serve translation and validation only.
+3. [Markup adapters](../src/pdftrans/translators/adapters/markup.py) use XML for DeepL and inline HTML for Google, Azure MT and Bing. [Validation](../src/pdftrans/translators/validation.py) checks order, IDs, nonempty spans and formula placeholders, tolerates equivalent quoting and spacing, and allows paragraph fallback.
+4. [Typesetting checks](../src/pdftrans/engine/babeldoc/styles.py) release translation data per part and read `typesetting.json.zst` on demand. Adjacent font subsets with the same style count together. Separated spans count individually. A source body style must survive at least once. Comparison includes unchanged words. Repairs affect only identifiable translated glyphs. Identical source and target strings with different native tag boundaries use separate hints. Conflicts produce `style_lost`.
+5. [Font subsets](../src/pdftrans/engine/babeldoc/subsets.py) use matching faces when available and build `ToUnicode` maps for copying and searching. Missing faces can use same-color strokes or shear while retaining one searchable text layer. This depends on BabelDOC 0.8.2 horizontal CID drawing instructions. Unknown operators, vertical writing and ambiguous glyphs are left alone. Forced OCR disables this path.
 
-[选页处理](../src/pdftrans/engine/babeldoc/selection.py) 在分卷前计算有待译页面的分卷。BabelDOC 0.8.2 对没有待译页、却要求保留原页的分卷会报错。此时先只生成已选页，再用原文件补回未选页。未选页不会发给翻译服务。完成补页后重新打开 PDF 核验。
+[Page selection](../src/pdftrans/engine/babeldoc/selection.py) identifies parts containing selected pages. BabelDOC 0.8.2 can fail when asked to retain an entirely unselected part. In that case pdfTrans generates selected pages, restores unselected pages from the original and reopens the result for verification. Unselected pages stay out of provider requests.
 
-`page_map` 只记录原文到译文所在位置的映射。保留全文时包含未选中的页，仅选页输出按原文页序重排。单语文件直接对应，左右对照使用 `left` 或 `right`，交替页以 `translation_first` 确定奇偶。核验器检查页数、空白页、原文一侧内容等，并按映射修复书签。不能确认映射时关闭联动。阅读器可以直接从双语文件裁出译文一侧，切换视图时保留对应原文页。
+`page_map` records the location of the translated side. Full output includes retained pages. Selected-only output follows source order. Mono maps directly, side-by-side uses `left` or `right`, and alternating uses `translation_first` to choose page parity. The verifier checks counts, blank pages and original-side content and repairs bookmarks. The reader crops the translated half when needed and preserves the source page across view changes. Uncertain maps disable synchronization.
 
-保存后再次打开成品。对于映射可信且有原生译文记录的页，按映射单独读取译文区，只有图形或仅原文侧有文字时返回 `blank_artifact_page`。这项检查也适用于强制 OCR。没有译文记录的空白页、公式页、未选页不要求出现译文。
+For reliably mapped pages with translated paragraphs, the verifier reopens the result and reads the target region in isolation. Graphics alone or text only on the source side produce `blank_artifact_page`, including with forced OCR. Blank pages, formula pages and unselected pages without translation records need no translated text.
 
-## 并发、故障和重连
+## Concurrency, failures and reconnection
 
-常驻 Worker 为文档预留一个执行线程，连接测试和缓存管理另用两个线程。连接测试与文档翻译仍共享服务配额。任务状态、进度缓存和计量器按尝试创建。终结前在同一把锁下读取用量与首个致命错误，先报告这个快照，再报告结果。
+The worker reserves one thread for documents and two for connection tests and cache operations. Tests share the document quota. State, progress and usage belong to each attempt. Before returning a result the worker takes a locked snapshot of usage and the first fatal error and sends it first.
 
-Worker 与异步 SDK 的[进度缓冲区](../src/pdftrans/runtime/progress.py)合并同一阶段的连续更新，最多保存 64 条。通知只在缓冲从空变为非空时发出。最终结果通过独立通道交付。服务端终态仍由数据库事务和事件序号保证可恢复。
+The worker and async SDK [progress buffer](../src/pdftrans/runtime/progress.py) merges consecutive updates for the same stage and holds up to 64 entries. An empty-to-nonempty transition triggers a notification. Final results travel separately. Database transactions and event sequences make terminal states replayable.
 
-- 每份文档各有正文和术语桥接实例，计数器相互独立。LLM 能力探测不发请求。预设只定义协议差异，适配器准备无凭证的有效载荷。`httpx.Client` 按连接设置复用，每次发送都构造新的请求并注入认证头。
-- 术语、正文、回退、重试和显式测试连接使用同一 Worker 的配额管理器。每次尝试先获得令牌和并发许可，再在短锁内检查取消及致命错误并登记在途请求。网络 I/O 在锁外运行，退避期间归还并发许可。429 按组退避。已收到的 usage 即使随后校验失败也计入账单，超时和强杀时未确认的请求单独列出。
-- Unix 使用独立会话和进程组。Windows 使用启用 `KILL_ON_JOB_CLOSE` 的 Job Object。取消宽限期为 3 秒，超时后终止进程树并丢弃通信通道，替补进程拥有新代次和新管道。替补模型加载耗时另计。Worker 另外监听父进程的退出信号，服务意外退出时也会终止整个任务进程树。SDK 的协作取消需要等待引擎或在途网络调用返回。
-- [事件总线](../src/pdftrans/runtime/event_bus.py) 先注册订阅再取快照，SSE 事件 ID 在每个任务内单调递增。慢连接只保留唤醒信号，事件内容从数据库按序读取。未收到唤醒时也会定期复查。写超时关闭这条连接，重连携带 `Last-Event-ID` 可继续读取。
+- Main and term bridges have independent counters. Capability checks send no requests. Presets describe protocol differences. Adapters prepare payloads without credentials. Clients reuse `httpx.Client` instances by connection settings and add authentication to a fresh request at send time.
+- Terms, main translation, fallback, retries and profile tests share one quota manager per worker. Each attempt obtains a rate token and concurrency permit, briefly locks to check cancellation and fatal errors, then registers the request. Network I/O runs outside the lock. Backoff releases the permit. HTTP 429 pauses the group. Reported usage counts even when validation fails. Unconfirmed requests after timeout or forced termination remain separate.
+- Unix uses a separate session and process group. Windows uses a Job Object with `KILL_ON_JOB_CLOSE`. After three seconds of cancellation grace, the manager terminates the process tree and discards the pipes. The replacement uses a new generation and pipes. Its model load time is measured separately. Workers monitor the parent and terminate the job tree on unexpected server exit. SDK cancellation waits for engine or network calls to return.
+- The [event bus](../src/pdftrans/runtime/event_bus.py) subscribes before fetching the snapshot. SSE IDs increase per job. Slow consumers retain only a wake-up signal and read ordered events from the database. Periodic checks recover missed signals. A write timeout closes the stream. Send `Last-Event-ID` on reconnect.
 
-## 缓存与升级
+## Caching and upgrades
 
-[两级缓存](../src/pdftrans/storage/cache.py)以 32 字节 SHA-256 为键，涵盖服务身份、语言对、路径、源文、术语摘要、最终提示词和有效载荷。显式连接测试和 `no_cache` 任务绕过读写。翻译缓存中存有译文和译词，使用时应遵守文档的数据处理要求。
+The [two-tier cache](../src/pdftrans/storage/cache.py) uses 32-byte SHA-256 keys covering provider identity, language pair, translation path, source, glossary context, final prompt and payload. Profile tests and `no_cache` jobs bypass it. Treat stored translations and terms according to the source document's data policy.
 
-读取内存缓存前检查 SQLite 的 `PRAGMA data_version`。当另一个连接更新、淘汰或清空记录时，本进程重新向数据库取值。即使没有清空整库，批次引用也能识别已经更换的单段译文。延迟写回的命中次数同时核对键和原译文，统计写入失败不会触发重译。
+Memory reads check SQLite `PRAGMA data_version`. Changes, evictions and clears by other connections trigger a fresh database lookup. Batch references detect replacements even within the same generation. Deferred counters check both key and translation. A failed statistics write never triggers retranslation.
 
-[手动词表](../src/pdftrans/engine/babeldoc/config_mapper.py)有两种用途。任务提交、幂等判断和执行前校验使用整个 CSV 的摘要。翻译时，BabelDOC 把本次命中的词条写进 LLM 提示词。正文、逐段回退和术语提取分别对包含这些词条的完整请求计算摘要，无需再拼入整份 CSV 的摘要。改了未使用的行，仍可命中相同请求。表名、顺序或译词进入提示词并发生变化时，相应请求会重新发送。普通机器翻译只收到文本，继续用完整词表摘要隔离。
+[Manual glossaries](../src/pdftrans/engine/babeldoc/config_mapper.py) serve two purposes. Submission, idempotency and preflight checks use the entire CSV digest. For LLM calls, BabelDOC places matching terms in the prompt. Main, fallback and term requests each hash their complete effective input. Editing an unused row preserves reuse. Changing a visible glossary name, order or translation invalidates affected requests. Plain MT receives only text and retains the full glossary digest.
 
-同一进程中，首个未命中的单条请求按代次和键登记。其余调用在锁外等待，不占用网络并发位，等待时间计入各自的请求预算。首个请求结束后，等待者只读取当前代次已提交的译文。写入前会校验非空、长度、截断、结构和占位符。首个请求失败或取消时，由仍需要翻译的等待者中选出一个继续请求。如果翻译成功却因容量限制无法保存，等待者各自请求，避免在不可写的缓存前依次排队。
+The first individual miss in a process registers its generation and key. Other callers wait outside the lock without holding network slots, within their own time budgets. They read only committed results from the current generation. Writes require nonempty, complete, structurally valid text within size limits and intact markers. If the leader fails or cancels, one remaining caller can try again. If capacity prevents a successful write, callers proceed independently to avoid serial waits.
 
-批量回调不会直接缓存供应商响应。[逐段验收](../src/pdftrans/engine/babeldoc/accepted.py)用引擎工作目录内的 `translate_tracking.json` 核对原始请求、响应、行号、回退和占位符状态。额外记录只用于决定能否复用，不参与成功裁决。缓存键包含全部上下文和补充样式标记。批量记录按原顺序保存已验收的译文。发生回退的行只记录已成功写入的单段缓存键与译文摘要。
+[Paragraph acceptance](../src/pdftrans/engine/babeldoc/accepted.py) checks `translate_tracking.json` against requests, responses, row IDs, fallbacks and placeholders before reusing batches. These records determine reuse eligibility only. Batch keys include context and supplemental styles. Entries preserve accepted row order. Fallback rows reference successfully stored individual keys and translation digests.
 
-回退行要核对两次回调。在同一条翻译管线、同一卷和同一代次中，核对原生与补标记后的输入、单段提示词、有效输出以及最终落入段落的译文。每次回退都要有独立记录。读取时逐项确认引用仍在、代次相同、内容摘要未变，重建编号并重新校验全部标记。任意一行无法证明时重新请求整批。颜色、字形和页面位置均按当前文档匹配。具体限制见[用量说明](tokens.md)和[回退复用测试](../tests/unit/test_recovered.py)。
+Each fallback requires its own record linking both callbacks within the same pipeline, part and generation. Checks cover native and augmented input, single prompt, valid response and final paragraph. On read, every reference must exist in the current generation with the expected digest. The reader rebuilds row IDs and rechecks markers. Any unproven row forces a fresh batch request. The current document supplies color, glyphs and position. See [token usage](tokens.md) and [fallback tests](../tests/unit/test_recovered.py).
 
-同一份原生请求在一卷内多次出现时，要核对每次的缓存代次、有效键、带标记译文和交回引擎的内容。按跟踪文件和 `multi_paragraph_id` 区分各次调用，各组独立核对行号、每行原文与译文摘要。组数与请求次数完全相符，且各组都完整通过时只存一份。答复不一致、行号重复或缺少一组时整份放弃。未验收的结果不会交给另一个调用方。
+When a native request repeats within a part, every occurrence must match in generation, effective key, marked translation and engine output. Tracking file and `multi_paragraph_id` distinguish groups. Each group must match its row IDs and source and target digests. Store one copy only when the group count matches the call count and all groups pass. Conflicts, duplicate IDs or missing groups prevent reuse.
 
-BabelDOC 0.8.2 在每卷结束时删除工作目录。[分卷配置](../src/pdftrans/engine/babeldoc/config_mapper.py)在清理前就地核对该卷的跟踪文件，始终执行引擎原有的清理。核对成功的译文可以在同一任务的后续卷内复用。再次出现的请求必须匹配缓存代次和完整有效键，复用后还要独立通过新一卷的逐段验收。只有当整份任务的阶段记录完整、存在译文、成品核验通过且无告警时，才会写入跨任务缓存。清空缓存后旧代次的译文不能继续供后续卷使用。
+BabelDOC 0.8.2 deletes its working directory after each part. The [part configuration](../src/pdftrans/engine/babeldoc/config_mapper.py) checks records in place before normal engine cleanup. Later parts can reuse accepted translations with the same generation and complete key. Each later part must pass independent acceptance. Cross-job storage requires complete stage records, translated content, verified output and no warnings. A cache clear invalidates previous generations even within a job.
 
-[自动术语提取](../src/pdftrans/engine/babeldoc/terms.py)有独立的缓存键前缀。程序逐卷核对 `term_extractor_tracking.json` 的请求、回答和正文。非空词对还需能在正文定位源词，并同时出现在 `term_extractor_freq.json` 和引擎选定的 `auto_extractor_glossary.csv`。后两个文件会累积前面各卷的词条，不能仅凭存在一份术语表就判定每次提取都成功。跨任务写入还会逐词核对最终交付的 CSV。合法空列表需要与本次提取记录完全对应。401、截断、无效结构及含告警的任务都不能产生新术语记录。
+[Automatic term extraction](../src/pdftrans/engine/babeldoc/terms.py) uses a separate key prefix. Each part checks requests, responses and source text in `term_extractor_tracking.json`. Nonempty pairs must have a source occurrence and match both `term_extractor_freq.json` and the selected `auto_extractor_glossary.csv`. These files accumulate terms across parts, so a glossary alone cannot prove extraction succeeded. Cross-job storage checks every pair against the delivered CSV. Empty lists require exact tracking evidence. HTTP 401, truncation, malformed responses and warnings prevent new term entries.
 
-内存 LRU 最多 512 条。磁盘目标容量、空闲检查点和压缩策略见[配置指南](configuration.md#结果隐私与磁盘)。清空时递增持久化 `cache_epoch`，写入及批量命中计数在同一个写事务内核对代次。服务清理请求等待 Worker 完成内存失效确认。显式 `VACUUM` 只在空闲时执行，即使请求方超时，调度器仍等到操作结束或 Worker 被替换后再派发新任务。
+The memory LRU holds 512 entries. See [disk management](configuration.md#results-privacy-and-disk-use) for capacity and maintenance. Clearing advances persistent `cache_epoch`. Writes and batched hit counters check the generation in the write transaction. The server waits for worker invalidation. Explicit `VACUUM` runs only while idle. Even if the caller times out, dispatch waits for completion or worker replacement.
 
-升级 BabelDOC 前必须重新验证原生 Wheel 的阶段捕获能力、段落结构、回调、页码映射、字体、OCR、资产包标识和进程树清理。当前不提供旧版参数或配置兼容、隐式免费端点、任意外部命令、插件加载、Workflow、URL 导入或多个并行 Worker。
+Before upgrading BabelDOC, retest native wheel stage capture, paragraph structure, callbacks, page mapping, fonts, OCR, asset identity and process cleanup. The current release excludes legacy options and configuration, implicit free endpoints, arbitrary external commands, plugin loading, Workflow, URL imports and parallel document workers.
