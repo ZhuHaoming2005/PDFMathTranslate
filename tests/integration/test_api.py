@@ -425,3 +425,146 @@ def test_personal_admin_login_can_end_the_session(tmp_path, monkeypatch):
             == 204
         )
         assert client.get(API + "/jobs").status_code == 401
+
+
+def test_lease_released_even_if_response_construction_fails(local, monkeypatch):
+    from pdftrans.server.routes import jobs
+
+    client, manager = local
+    job_id = submit(client).json()["id"]
+    running = manager._change(manager.db.get(job_id), status="running")
+    manager._finish(running, staged(manager, job_id))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("construction failed")
+
+    monkeypatch.setattr(jobs, "FileResponse", fail)
+    with pytest.raises(RuntimeError, match="construction failed"):
+        client.get(f"{API}/jobs/{job_id}/artifacts/mono")
+    manager.workspace._expiry.clear()
+    assert not manager.workspace.busy(job_id)
+
+
+def test_archive_skips_jobs_expiring_during_selection(local, monkeypatch):
+    from pdftrans.runtime.job_manager import Expired
+
+    client, manager = local
+    ids = []
+    for _ in range(2):
+        job_id = submit(client, data={"batch_id": "papers"}).json()["id"]
+        running = manager._change(manager.db.get(job_id), status="running")
+        manager._finish(running, staged(manager, job_id))
+        ids.append(job_id)
+    download = manager.download
+    expired = {ids[0]}
+
+    def lease(job_id, kind):
+        if job_id in expired:
+            raise Expired(job_id)
+        return download(job_id, kind)
+
+    monkeypatch.setattr(manager, "download", lease)
+    route = API + "/batches/papers/archive"
+    with zipfile.ZipFile(io.BytesIO(client.get(route).content)) as archive:
+        assert len(archive.namelist()) == 1 and archive.namelist()[0].startswith(ids[1] + "/")
+    expired.add(ids[1])
+    assert client.get(route).status_code == 404
+
+
+def test_compact_lists_leave_details_and_public_defaults_intact(local):
+    from pdftrans.engine.models import PageMapping
+
+    client, manager = local
+    job_id = submit(client).json()["id"]
+    running = manager._change(manager.db.get(job_id), status="running")
+    result = staged(manager, job_id)
+    result.page_map = [
+        PageMapping(source_page=1, artifact_kind="mono", artifact_page=1, side="full")
+    ]
+    result.warnings = [JobWarning(code="style_lost", paragraphs=["p1"])]
+    result.summary.style_issues = ["p1"]
+    manager._finish(running, result)
+    entry = client.get(API + "/jobs?compact=true").json()[0]
+    assert not entry["page_map"] and not entry["summary"]["style_issues"]
+    assert not entry["warnings"][0]["paragraphs"]
+    full = client.get(API + "/jobs").json()[0]
+    assert full == client.get(API + "/jobs/" + job_id).json()
+    assert full["page_map"] and full["summary"]["style_issues"] == ["p1"]
+    assert full["warnings"][0]["paragraphs"] == ["p1"]
+    assert "schema" in client.get(API + "/providers").json()
+    assert "schema" not in client.get(API + "/providers?include_schema=false").json()
+    assert client.get(API + "/profiles").json()["a"]["llm"]
+
+
+def test_validation_identifies_fields_without_echoing_input(local):
+    client, _ = local
+    response = client.put(
+        API + "/profiles/b",
+        json={"profile": {"preset": "deepseek", "qps": "sensitive", "sensitive-field": "private"}},
+    )
+    assert response.status_code == 422
+    assert "sensitive" not in response.text and "private" not in response.text
+    assert "profile.qps" in {issue["field"] for issue in response.json()["errors"]}
+
+
+def test_tls_proxy_is_member_only_and_protects_api_docs(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM", "member-test")
+    monkeypatch.setenv("ADMIN", "admin-test")
+    container = services(
+        tmp_path,
+        shared=True,
+        member_token_env="TEAM",
+        admin_token_env="ADMIN",
+        public_origin="https://TEAM.example:443/",
+    )
+    with TestClient(create_app(container), base_url="http://team.example", client=LOCAL) as client:
+        for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+            assert client.get(path).status_code == 401
+            assert (
+                client.get(path, headers={"Authorization": "Bearer member-test"}).status_code == 200
+            )
+        assert (
+            client.get(API + "/jobs", headers={"Authorization": "Bearer admin-test"}).status_code
+            == 401
+        )
+        path = API + "/session"
+        payload = {"token": "member-test"}
+        assert (
+            client.post(path, headers={"Origin": "http://team.example"}, json=payload).status_code
+            == 403
+        )
+        login = client.post(path, headers={"Origin": "https://team.example"}, json=payload)
+        assert login.json()["role"] == "member" and "secure" in login.headers["set-cookie"].lower()
+
+
+def test_login_limits_and_session_eviction(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM", "member-test")
+    container = services(tmp_path, shared=True, member_token_env="TEAM")
+    container.auth.MAX_LOGIN_FAILURES = container.auth.MAX_SESSIONS = 2
+    with TestClient(create_app(container), base_url=ORIGIN, client=LOCAL) as client:
+
+        def login(token):
+            client.cookies.clear()
+            return client.post(API + "/session", headers={"Origin": ORIGIN}, json={"token": token})
+
+        for i in range(3):
+            assert login("member-test").status_code == 200
+            if i == 0:
+                first = next(iter(container.auth.sessions))
+        assert len(container.auth.sessions) == 2 and first not in container.auth.sessions
+        assert login("bad").status_code == login("bad").status_code == 401
+        limited = login("bad")
+        assert limited.status_code == 429 and int(limited.headers["retry-after"]) > 0
+
+
+@pytest.mark.parametrize(
+    "value", ["http://team.example", "https://team.example/tools", "https://user@team.example"]
+)
+def test_public_origin_requires_https_without_credentials_or_path(value):
+    with pytest.raises(ValueError):
+        ServerSettings(shared=True, public_origin=value)
+
+
+def test_public_origin_requires_shared_mode():
+    with pytest.raises(ValueError, match="shared mode"):
+        Auth(ServerSettings(public_origin="https://team.example"))

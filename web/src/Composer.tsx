@@ -57,9 +57,7 @@ export function Composer({ profiles, system, admin, addProfile, accept, error }:
   const provider = profiles[profile] ? profile : defaults.profile || names[0];
   const current = profiles[provider];
   const choices = Array.from(new Set([...Object.keys(languages), from, to]));
-  const llms = names.filter((name) =>
-    ["openai_compatible", "anthropic", "azure_openai"].includes(profiles[name].provider),
-  );
+  const llms = names.filter((name) => profiles[name].llm);
 
   function add(files: FileList | null) {
     if (!files || submitting) return;

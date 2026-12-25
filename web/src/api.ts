@@ -54,6 +54,7 @@ export interface Job {
   error: string | null;
 }
 export interface Profile {
+  llm: boolean;
   provider: string;
   preset: string | null;
   endpoint: string;
@@ -119,7 +120,12 @@ let csrf = "";
 export class ApiError extends Error {
   constructor(
     public code: number,
-    public body: { detail: string; previous?: object; current?: object },
+    public body: {
+      detail: string;
+      errors?: { field: string; code: string }[];
+      previous?: object;
+      current?: object;
+    },
   ) {
     super(body.detail);
   }

@@ -8,7 +8,9 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
+from pdftrans.config.models import JobOptions, ProviderOptions, ProviderProfile
 from pdftrans.runtime.job_manager import Expired, ProfileChanged, WorkerUnavailable
 from pdftrans.storage.inputs import UploadTooLarge
 from pdftrans.storage.state_db import Conflict
@@ -47,6 +49,31 @@ def create_app(container: Container | None = None) -> FastAPI:
     return api
 
 
+_FIELDS = {
+    *JobOptions.model_fields,
+    *ProviderOptions.model_fields,
+    *ProviderProfile.model_fields,
+    "file",
+    "glossary",
+    "options",
+    "batch_id",
+    "key",
+    "action",
+    "default",
+    "limit",
+    "name",
+}
+
+
+def _field_errors(exc: RequestValidationError | ValidationError) -> list[dict[str, str]]:
+    # Extra-field names and error contexts can themselves contain user input.
+    errors = []
+    for issue in exc.errors()[:10]:
+        location = ".".join(part for part in issue["loc"] if part in _FIELDS)
+        errors.append({"field": location or "request", "code": issue["type"]})
+    return errors
+
+
 def _register_error_handlers(api: FastAPI) -> None:
 
     @api.exception_handler(KeyError)
@@ -75,7 +102,10 @@ def _register_error_handlers(api: FastAPI) -> None:
     @api.exception_handler(ValueError)
     @api.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: Exception):
-        # Pydantic's default response includes the raw input, which can contain secrets.
+        if isinstance(exc, (RequestValidationError, ValidationError)):
+            return JSONResponse(
+                {"detail": "invalid_request", "errors": _field_errors(exc)}, status_code=422
+            )
         code = (
             str(exc)
             if str(exc)

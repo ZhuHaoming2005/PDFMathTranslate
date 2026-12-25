@@ -16,8 +16,8 @@ class ProfileUpdate(Model):
 
 
 @router.get("/providers")
-def providers():
-    return provider_schema()
+def providers(include_schema: bool = True):
+    return provider_schema(include_schema=include_schema)
 
 
 @router.get("/profiles")

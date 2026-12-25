@@ -213,8 +213,45 @@ export function Jobs({
   const [filter, setFilter] = useState("all");
   const [group, setGroup] = useState("");
   const [details, setDetails] = useState("");
-  const [reading, setReading] = useState<Job>();
-  const selected = jobs.find((job) => job.id === details);
+  const [reading, setReading] = useState("");
+  const focused = jobs.find((job) => job.id === (reading || details));
+  // Progress events already contain live usage. Request full diagnostics only at completion.
+  const terminal = focused && !active(focused) ? focused : undefined;
+  const [snapshot, setSnapshot] = useState<Job>();
+  const [failed, setFailed] = useState(false);
+  const selected = !terminal
+    ? focused
+    : snapshot?.id === terminal.id && snapshot.seq >= terminal.seq
+      ? snapshot
+      : undefined;
+  useEffect(() => {
+    if (!terminal) {
+      setSnapshot(undefined);
+      return;
+    }
+    let live = true;
+    setFailed(false);
+    const refresh = () => {
+      if (document.hidden) return;
+      api<Job>(`jobs/${terminal.id}`)
+        .then((job) => {
+          if (!live) return;
+          setFailed(false);
+          setSnapshot((prev) => (prev?.id === job.id && prev.seq >= job.seq ? prev : job));
+        })
+        .catch(() => {
+          if (live) setFailed(true);
+        });
+    };
+    refresh();
+    const timer = setInterval(refresh, 12000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [terminal]);
   const items = jobs.filter(
     (job) => filter === "all" || (filter === "active" ? active(job) : job.status === filter),
   );
@@ -298,7 +335,7 @@ export function Jobs({
                   )}
                   {visible(job) && (
                     <>
-                      <button className="secondary compact" onClick={() => setReading(job)}>
+                      <button className="secondary compact" onClick={() => setReading(job.id)}>
                         <BookOpen />
                         {t("preview")}
                       </button>
@@ -341,16 +378,26 @@ export function Jobs({
         </div>
       )}
       {group && <BatchDetails id={group} close={() => setGroup("")} />}
-      {selected && (
-        <Dialog title={selected.filename} close={() => setDetails("")}>
-          <Billing job={selected} />
-        </Dialog>
-      )}
-      {reading && (
-        <Dialog title={reading.filename} close={() => setReading(undefined)} wide>
-          <Suspense fallback={<div className="empty">{t("loading")}…</div>}>
-            <Reader job={reading} />
-          </Suspense>
+      {focused && (
+        <Dialog
+          title={focused.filename}
+          close={() => {
+            setDetails("");
+            setReading("");
+          }}
+          wide={!!reading}
+        >
+          {!selected ? (
+            <div className="empty">{t(failed ? "network_error" : "loading")}</div>
+          ) : !reading ? (
+            <Billing job={selected} />
+          ) : !visible(selected) ? (
+            <div className="empty">{t(selected.expired ? "expired" : "artifacts_missing")}</div>
+          ) : (
+            <Suspense fallback={<div className="empty">{t("loading")}…</div>}>
+              <Reader job={selected} />
+            </Suspense>
+          )}
         </Dialog>
       )}
     </section>

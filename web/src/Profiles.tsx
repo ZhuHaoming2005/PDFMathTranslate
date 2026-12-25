@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Pencil, Trash2, Zap, Globe, Database, LoaderCircle } from "lucide-react";
-import { api, formatSize, type Profile, type Profiles, type ProviderList } from "./api";
+import { api, ApiError, formatSize, type Profile, type Profiles, type ProviderList } from "./api";
 import { Dialog } from "./shared";
 
 const providerNames: Record<string, string> = {
@@ -54,7 +54,7 @@ export function ProfileEditor({
       setIssue(t("profile_exists"));
       return;
     }
-    const { has_api_key: _hasKey, ...previous } = existing || ({} as Profile);
+    const { has_api_key: _hasKey, llm: _llm, ...previous } = existing || ({} as Profile);
     const api_key_env = String(fields.get("key") || "").trim();
     const action = keyAction === "replace" && !api_key_env ? "clear" : keyAction;
     const target = String(fields.get("endpoint")).trim().replace(/\/+$/, "");
@@ -102,7 +102,10 @@ export function ProfileEditor({
       save();
       close();
     } catch (e) {
-      setIssue(t(e instanceof Error ? e.message : "invalid_request"));
+      const fields = e instanceof ApiError ? e.body.errors?.map((item) => item.field).join(", ") : "";
+      setIssue(
+        [t(e instanceof Error ? e.message : "invalid_request"), fields].filter(Boolean).join(" · "),
+      );
       error(e);
     } finally {
       setSaving(false);

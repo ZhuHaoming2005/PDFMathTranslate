@@ -119,6 +119,12 @@ class ProviderProfile(Model):
     def model_id(self) -> str:
         return self.model or (PRESETS[self.preset].model if self.preset else "")
 
+    @property
+    def llm(self) -> bool:
+        from pdftrans.translators.registry import ADAPTERS
+
+        return ADAPTERS[self.provider].llm
+
     def public(self) -> dict:
         from os import environ
 
@@ -126,6 +132,7 @@ class ProviderProfile(Model):
             **self.model_dump(mode="json", exclude={"api_key_env"}),
             "endpoint": self.base_url,
             "model": self.model_id,
+            "llm": self.llm,
             "has_api_key": bool(self.api_key_env and environ.get(self.api_key_env)),
         }
 
@@ -211,6 +218,7 @@ class ServerSettings(Model):
     host: str = Field(default="127.0.0.1", min_length=1, max_length=255)
     port: int = Field(default=7860, ge=1, le=65535)
     shared: bool = False
+    public_origin: str | None = None
     member_token_env: EnvName | None = None
     admin_token_env: EnvName | None = None
     max_workers: Literal[1] = 1
@@ -218,6 +226,17 @@ class ServerSettings(Model):
     cache_target_bytes: int = Field(default=536870912, ge=1)
     max_upload_bytes: int = Field(default=268435456, ge=1024)
     max_glossary_bytes: int = Field(default=4194304, ge=1024)
+
+    @field_validator("public_origin")
+    @classmethod
+    def validate_origin(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        origin = http_base_url(value)
+        parsed = urlsplit(origin)
+        if parsed.scheme != "https" or parsed.path:
+            raise ValueError("Expected an HTTPS origin without a path")
+        return "https://" + parsed.netloc.lower().removesuffix(":443")
 
 
 class AppConfig(Model):
@@ -243,6 +262,6 @@ class AppConfig(Model):
         if not options.extract_terms:
             return main, main
         term = self.profiles.get(options.term_profile or options.profile)
-        if term is None or term.provider not in {"openai_compatible", "anthropic", "azure_openai"}:
+        if term is None or not term.llm:
             raise ValueError("Term extraction needs a configured LLM profile")
         return main, term

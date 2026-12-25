@@ -59,8 +59,8 @@ function Login({
     e.preventDefault();
     try {
       loggedIn(await session(String(new FormData(e.currentTarget).get("token"))));
-    } catch {
-      setProblem(t("invalid"));
+    } catch (e) {
+      setProblem(t(e instanceof ApiError && e.code === 429 ? "login_rate_limited" : "invalid"));
     }
   }
   return (
@@ -130,7 +130,7 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
     if (!before || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await api<Job[]>(`jobs?limit=${pageSize + 1}&before_id=${before}`);
+      const page = await api<Job[]>(`jobs?limit=${pageSize + 1}&compact=true&before_id=${before}`);
       setHistory((prev) => mergePage(prev, page, before));
     } catch (e) {
       error(e);
@@ -143,7 +143,7 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
       const [status, configs, list] = await Promise.all([
         api<System>("system"),
         api<Profiles>("profiles"),
-        api<Job[]>(`jobs?limit=${pageSize + 1}`),
+        api<Job[]>(`jobs?limit=${pageSize + 1}&compact=true`),
       ]);
       setSystem(status);
       setProfiles(configs);
@@ -167,7 +167,7 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
   useEffect(() => {
     if (!admin || editing === undefined || providers) return;
     let active = true;
-    api<ProviderList>("providers").then(
+    api<ProviderList>("providers?include_schema=false").then(
       (schema) => {
         if (active) setProviders(schema);
       },
@@ -214,10 +214,19 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
             void refresh();
           }
         };
+        stream.onerror = () => {
+          // EventSource hides HTTP status. A REST check routes an expired session to login.
+          void api<Job>(`jobs/${jobId}`)
+            .then((snapshot) => {
+              accept(snapshot);
+              if (!active(snapshot)) stream.close();
+            })
+            .catch(error);
+        };
         return stream;
       });
     return () => streams.forEach((stream) => stream.close());
-  }, [watching, accept, refresh]);
+  }, [watching, accept, refresh, error]);
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(""), 6000);

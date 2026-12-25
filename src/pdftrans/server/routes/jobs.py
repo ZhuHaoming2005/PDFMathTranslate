@@ -4,7 +4,8 @@ import json
 import re
 import tempfile
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import Annotated, BinaryIO
@@ -27,6 +28,7 @@ from pydantic import BaseModel
 from starlette.types import Receive, Scope, Send
 
 from pdftrans.engine.models import Status
+from pdftrans.runtime.job_manager import Expired
 from pdftrans.server.deps import Services, admin
 from pdftrans.storage.outputs import artifact_filename
 from pdftrans.storage.state_db import Job
@@ -72,8 +74,19 @@ def jobs(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     batch_id: str | None = None,
     before_id: str | None = None,
+    compact: bool = False,
 ) -> list[Job]:
-    return services.manager.db.jobs(limit=limit, batch_id=batch_id, before_id=before_id)
+    entries = services.manager.db.jobs(limit=limit, batch_id=batch_id, before_id=before_id)
+    if compact:
+        for entry in entries:
+            entry.page_map.clear()
+            for warning in entry.warnings:
+                warning.paragraphs.clear()
+            entry.summary.failed_ids.clear()
+            entry.summary.unchanged_ids.clear()
+            entry.summary.style_issues.clear()
+            entry.summary.formula_issues.clear()
+    return entries
 
 
 @router.get("/jobs/{job_id}")
@@ -112,21 +125,13 @@ async def events(
         yield ServerSentEvent(id=str(snapshot["seq"]), data=snapshot)
 
 
-class LeasedFile(FileResponse):
-    def __init__(self, path: Path, release, *, filename: str, inline: bool):
-        self.release = release
-        super().__init__(
-            path,
-            filename=filename,
-            media_type="application/pdf" if path.suffix == ".pdf" else "text/csv",
-            content_disposition_type="inline" if inline else "attachment",
-        )
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            self.release()
+def _leased_artifact(job_id: str, kind: str, services: Services) -> Iterator[tuple[Job, Path]]:
+    manager = services.manager
+    artifact = manager.lease_artifact(job_id, kind)
+    try:
+        yield artifact
+    finally:
+        manager.workspace.release(job_id)
 
 
 def _name(job: Job, kind: str) -> str:
@@ -136,15 +141,18 @@ def _name(job: Job, kind: str) -> str:
 
 @router.head("/jobs/{job_id}/artifacts/{kind}", response_class=FileResponse)
 @router.get("/jobs/{job_id}/artifacts/{kind}", response_class=FileResponse)
-def download(job_id: str, kind: str, services: Services, inline: bool = False):
-    manager = services.manager
-    name = _name(manager.db.get(job_id), kind)
-    file = manager.download(job_id, kind)
-    return LeasedFile(
+def download(
+    kind: str,
+    artifact: Annotated[tuple[Job, Path], Depends(_leased_artifact, scope="request")],
+    inline: bool = False,
+):
+    # The dependency owns the lease through construction, transfer and disconnect.
+    job, file = artifact
+    return FileResponse(
         file,
-        lambda: manager.workspace.release(job_id),
-        filename=name,
-        inline=inline and kind != "glossary",
+        filename=_name(job, kind),
+        media_type="application/pdf" if file.suffix == ".pdf" else "text/csv",
+        content_disposition_type="inline" if inline and kind != "glossary" else "attachment",
     )
 
 
@@ -203,12 +211,20 @@ def archive(batch_id: str, services: Services):
     try:
         with zipfile.ZipFile(spool, "w", allowZip64=True) as bundle:
             for entry in jobs:
-                for artifact in entry.manifest:
-                    file = manager.download(entry.id, artifact.kind)
+                # Acquire the complete set before writing anything for this job.
+                with ExitStack() as leases:
+                    files = []
                     try:
-                        bundle.write(file, f"{entry.id}/{_name(entry, artifact.kind)}")
-                    finally:
-                        manager.workspace.release(entry.id)
+                        for artifact in entry.manifest:
+                            file = manager.download(entry.id, artifact.kind)
+                            leases.callback(manager.workspace.release, entry.id)
+                            files.append((file, artifact.kind))
+                    except (Expired, KeyError, FileNotFoundError):
+                        continue
+                    for file, kind in files:
+                        bundle.write(file, f"{entry.id}/{_name(entry, kind)}")
+            if not bundle.filelist:
+                raise KeyError(batch_id)
         spool.seek(0)
         return _ArchiveResponse(spool)
     except BaseException:

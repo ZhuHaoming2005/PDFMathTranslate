@@ -17,7 +17,7 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
   const url = (await (await request.get("/fixture")).json()).endpoint;
   await page.goto("/tools/pdf/");
   await expect(page.getByRole("heading", { name: "文档翻译" })).toBeVisible();
-  expect(requests.some((url) => url.endsWith("/providers"))).toBe(false);
+  expect(requests.some((url) => new URL(url).pathname.endsWith("/providers"))).toBe(false);
   await page.screenshot({ path: info.outputPath("initial.png"), fullPage: true });
   await page.getByRole("button", { name: "添加服务" }).first().click();
   const editor = page.getByRole("dialog");
@@ -87,7 +87,8 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
   await expect(page.getByText("Entries", { exact: true })).toBeVisible();
   expect(requests.filter((url) => url.startsWith("http") && !url.includes("127.0.0.1"))).toEqual([]);
   expect(requests.some((url) => url.includes("pdf.worker"))).toBe(true);
-  expect(requests.filter((url) => url.endsWith("/providers"))).toHaveLength(1);
+  expect(requests.filter((url) => new URL(url).pathname.endsWith("/providers"))).toHaveLength(1);
+  expect(requests.some((url) => url.endsWith("/providers?include_schema=false"))).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -300,6 +301,20 @@ test("member login, same-origin submission and logout in a shared workspace", as
   await page.getByRole("button", { name: "退出登录" }).click();
   await expect(token).toBeVisible();
   expect((await context.cookies()).filter((item) => item.name === "pdftrans_session")).toHaveLength(0);
+
+  // Expire the session when the queued job subscribes again. EventSource hides the status.
+  await page.route("**/team/api/v1/jobs/*/events", async (route) => {
+    await context.clearCookies();
+    await route.fulfill({ status: 401 });
+  });
+  const checked = page.waitForResponse(
+    (response) => /\/team\/api\/v1\/jobs\/[^/]+$/.test(response.url()) && response.status() === 401,
+    { timeout: 8000 },
+  );
+  await token.fill("local-example-member");
+  await page.getByRole("button", { name: "登录工作区" }).click();
+  await checked;
+  await expect(token).toBeVisible();
 });
 
 test("edit protocol, quota and retry settings without an implicit provider request", async ({

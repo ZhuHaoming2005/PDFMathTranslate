@@ -22,9 +22,9 @@ ADAPTERS: dict[str, TranslatorAdapter] = {
 }
 
 
-def provider_schema() -> dict:
+def provider_schema(*, include_schema: bool = True) -> dict:
     return {
-        "schema": ProviderProfile.model_json_schema(),
+        **({"schema": ProviderProfile.model_json_schema()} if include_schema else {}),
         "providers": [
             {"id": key, "llm": adapter.llm, "endpoint": ENDPOINTS.get(key)}
             for key, adapter in ADAPTERS.items()

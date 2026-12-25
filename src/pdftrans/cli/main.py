@@ -156,6 +156,7 @@ def serve(
     host: str | None = None,
     port: int | None = None,
     shared: bool | None = None,
+    public_origin: str | None = None,
     member_token_env: str | None = None,
     admin_token_env: str | None = None,
     workspace: Path | None = None,
@@ -174,6 +175,7 @@ def serve(
         host=host,
         port=port,
         shared=shared,
+        public_origin=public_origin,
         member_token_env=member_token_env,
         admin_token_env=admin_token_env,
     )
@@ -184,6 +186,10 @@ def serve(
         }
     )
     application = create_app(Container(manager, workspace=workspace, settings=settings))
+    if settings.shared and not settings.admin_token_env:
+        typer.echo(
+            "Member-only mode. Configure --admin-token-env for local administration.", err=True
+        )
     uvicorn.run(application, host=settings.host, port=settings.port, workers=1, proxy_headers=False)
 
 

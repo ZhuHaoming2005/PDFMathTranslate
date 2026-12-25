@@ -217,6 +217,7 @@ const copy: Record<string, [string, string]> = {
   no_text_layer: ["未找到文字层，请尝试自动 OCR", "No text layer. Try automatic OCR."],
   ocr_data_unavailable: ["缺少源语言的本地 OCR 数据", "Missing local OCR data for the source language"],
   mapping_unavailable: ["页码映射无法确认，已关闭同步", "Page mapping unavailable. Sync disabled."],
+  login_rate_limited: ["登录尝试过多，请稍后重试", "Too many login attempts. Try again in a minute."],
   invalid_request: ["请检查选项、页码和服务配置", "Check your options, page selection and provider."],
   invalid_pdf: ["无法读取该 PDF", "Cannot read this PDF"],
   invalid_pages: ["页码超出文档范围", "Page selection exceeds document length"],

@@ -7,6 +7,7 @@ import ipaddress
 import os
 import secrets
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Literal
 
@@ -31,11 +32,19 @@ def loopback(host: str) -> bool:
 
 
 def _local(request: Request) -> bool:
-    return bool(request.client and loopback(request.client.host))
+    return bool(
+        request.client
+        and loopback(request.client.host)
+        and not request.scope.get("pdftrans.public_origin")
+    )
 
 
 def _origin_ok(request: Request) -> bool:
-    return request.headers.get("origin") == f"{request.url.scheme}://{request.url.netloc}"
+    origin = (
+        request.scope.get("pdftrans.public_origin")
+        or f"{request.url.scheme}://{request.url.netloc}"
+    )
+    return request.headers.get("origin") == origin
 
 
 @dataclass(frozen=True)
@@ -46,8 +55,16 @@ class Principal:
 
 
 class Auth:
+    MAX_SESSIONS = 1024
+    MAX_LOGIN_FAILURES = 10
+    LOGIN_WINDOW = 60
+
     def __init__(self, settings: ServerSettings):
         self.shared = settings.shared
+        self.public_origin = settings.public_origin
+        if self.public_origin and not self.shared:
+            raise ValueError("A public HTTPS origin requires shared mode")
+        self._failures: OrderedDict[str, tuple[float, int]] = OrderedDict()
         self.member = os.environ.get(settings.member_token_env or "")
         self.admin = os.environ.get(settings.admin_token_env or "")
         if not loopback(settings.host) and not settings.shared:
@@ -76,15 +93,38 @@ class Auth:
             return "member"
         raise HTTPException(401, "authentication_required")
 
+    def _login_role(self, request: Request, token: str) -> Role:
+        peer = request.client.host if request.client else ""
+        now = time.monotonic()
+        until, count = self._failures.get(peer, (0.0, 0))
+        if now >= until:
+            until, count = now + self.LOGIN_WINDOW, 0
+        if count >= self.MAX_LOGIN_FAILURES:
+            raise HTTPException(
+                429, "login_rate_limited", headers={"Retry-After": str(int(until - now) + 1)}
+            )
+        try:
+            role = self.identify(request, token)
+        except HTTPException:
+            self._failures[peer] = (until, count + 1)
+            self._failures.move_to_end(peer)
+            if len(self._failures) > 1024:
+                self._failures.popitem(last=False)
+            raise
+        self._failures.pop(peer, None)
+        return role
+
     def login(self, request: Request, response: Response, token: str) -> Principal:
         if not _origin_ok(request):
             raise HTTPException(403, "origin_required")
-        role = self.identify(request, token)
+        role = self._login_role(request, token)
         now = time.time()
         for sid, value in list(self.sessions.items()):
             if value.expires < now:
                 self.sessions.pop(sid, None)
         self.logout(request, response)
+        if len(self.sessions) >= self.MAX_SESSIONS:
+            del self.sessions[next(iter(self.sessions))]
         sid = secrets.token_urlsafe(32)
         principal = Principal(role, secrets.token_urlsafe(32), now + 12 * 3600)
         self.sessions[sid] = principal
@@ -155,14 +195,33 @@ class Guard:
         if length > self.body_limit:
             raise HTTPException(413, "upload_too_large")
 
+    def _public_scope(self, scope: Scope) -> Scope:
+        # Only the configured public Host is served through TLS termination.
+        # Never infer a local administrator from forwarding headers or a proxy peer.
+        if self.auth.public_origin:
+            host = Request(scope).headers.get("host", "").lower().removesuffix(":443")
+            if self.auth.public_origin == f"https://{host}":
+                return {
+                    **scope,
+                    "scheme": "https",
+                    "pdftrans.public_origin": self.auth.public_origin,
+                }
+        return scope
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         path = scope["path"].removeprefix(scope.get("root_path", ""))
-        if not path.startswith("/api/"):
+        if not path.startswith("/api/") and path.rstrip("/") not in {
+            "/docs",
+            "/docs/oauth2-redirect",
+            "/redoc",
+            "/openapi.json",
+        }:
             await self.app(scope, receive, send)
             return
+        scope = self._public_scope(scope)
         try:
             self._check_request(Request(scope), path)
         except HTTPException as exc:
