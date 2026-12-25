@@ -10,6 +10,7 @@ import {
   ChevronRight,
   AlertTriangle,
   CircleStop,
+  Trash2,
 } from "lucide-react";
 import { active, api, ApiError, artifact, formatSize, path, type Job } from "./api";
 import { Dialog } from "./shared";
@@ -209,12 +210,12 @@ export function Jobs({
   commands: ReturnType<typeof useJobCommands>;
 }) {
   const { t } = useTranslation();
-  const { pending, command } = commands;
+  const { pending, command, remove } = commands;
   const [filter, setFilter] = useState("all");
   const [group, setGroup] = useState("");
-  const [details, setDetails] = useState("");
-  const [reading, setReading] = useState("");
-  const focused = jobs.find((job) => job.id === (reading || details));
+  const [selection, setSelection] = useState<{ id: string; mode: "details" | "reader" }>();
+  const focused = jobs.find((job) => job.id === selection?.id);
+  const reading = selection?.mode === "reader";
   // Progress events already contain live usage. Request full diagnostics only at completion.
   const terminal = focused && !active(focused) ? focused : undefined;
   const [snapshot, setSnapshot] = useState<Job>();
@@ -239,8 +240,10 @@ export function Jobs({
           setFailed(false);
           setSnapshot((prev) => (prev?.id === job.id && prev.seq >= job.seq ? prev : job));
         })
-        .catch(() => {
-          if (live) setFailed(true);
+        .catch((e) => {
+          if (!live) return;
+          if (e instanceof ApiError && e.code === 404) remove(terminal.id);
+          else setFailed(true);
         });
     };
     refresh();
@@ -251,7 +254,7 @@ export function Jobs({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [terminal]);
+  }, [terminal, remove]);
   const items = jobs.filter(
     (job) => filter === "all" || (filter === "active" ? active(job) : job.status === filter),
   );
@@ -290,7 +293,10 @@ export function Jobs({
                   <FileText />
                 </div>
                 <div className="grow">
-                  <button className="filename" onClick={() => setDetails(job.id)}>
+                  <button
+                    className="filename"
+                    onClick={() => setSelection({ id: job.id, mode: "details" })}
+                  >
                     {job.filename}
                   </button>
                   <small>
@@ -335,7 +341,10 @@ export function Jobs({
                   )}
                   {visible(job) && (
                     <>
-                      <button className="secondary compact" onClick={() => setReading(job.id)}>
+                      <button
+                        className="secondary compact"
+                        onClick={() => setSelection({ id: job.id, mode: "reader" })}
+                      >
                         <BookOpen />
                         {t("preview")}
                       </button>
@@ -368,7 +377,21 @@ export function Jobs({
                       {t("cancel")}
                     </button>
                   )}
-                  <button className="icon" aria-label={t("details")} onClick={() => setDetails(job.id)}>
+                  {admin && !active(job) && (
+                    <button
+                      className="icon danger"
+                      aria-label={t("deleteJob")}
+                      disabled={pending.has(job.id)}
+                      onClick={() => command(job.id, "delete", job.filename)}
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
+                  <button
+                    className="icon"
+                    aria-label={t("details")}
+                    onClick={() => setSelection({ id: job.id, mode: "details" })}
+                  >
                     <ChevronRight />
                   </button>
                 </div>
@@ -379,14 +402,7 @@ export function Jobs({
       )}
       {group && <BatchDetails id={group} close={() => setGroup("")} />}
       {focused && (
-        <Dialog
-          title={focused.filename}
-          close={() => {
-            setDetails("");
-            setReading("");
-          }}
-          wide={!!reading}
-        >
+        <Dialog title={focused.filename} close={() => setSelection(undefined)} wide={reading}>
           {!selected ? (
             <div className="empty">{t(failed ? "network_error" : "loading")}</div>
           ) : !reading ? (
@@ -395,7 +411,7 @@ export function Jobs({
             <div className="empty">{t(selected.expired ? "expired" : "artifacts_missing")}</div>
           ) : (
             <Suspense fallback={<div className="empty">{t("loading")}…</div>}>
-              <Reader job={selected} />
+              <Reader key={selected.id} job={selected} />
             </Suspense>
           )}
         </Dialog>

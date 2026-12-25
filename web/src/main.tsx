@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe2, LogOut, X, Users, LoaderCircle, RefreshCw } from "lucide-react";
 import "./i18n";
@@ -11,6 +11,8 @@ import {
   session,
   updateJob,
   mergePage,
+  refreshHistory,
+  removeJob,
   pageSize,
   type HistoryPage,
   path,
@@ -20,6 +22,7 @@ import {
   type Session,
   type ProviderList,
 } from "./api";
+import { ConfirmationProvider } from "./shared";
 import { Composer } from "./Composer";
 import { Jobs } from "./Jobs";
 import { useJobCommands } from "./useJobCommands";
@@ -121,16 +124,33 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
       ),
     [t],
   );
+  // Ignore pre-deletion responses without retaining deleted job IDs.
+  const revision = useRef(0);
+  const currentJobs = useRef(jobs);
+  useEffect(() => {
+    currentJobs.current = jobs;
+  }, [jobs]);
+  const remove = useCallback((id: string) => {
+    revision.current++;
+    setHistory((prev) => removeJob(prev, id));
+  }, []);
   const accept = useCallback(
     (job: Job) => setHistory((prev) => ({ ...prev, jobs: updateJob(prev.jobs, job) })),
     [],
   );
-  const commands = useJobCommands(accept, error);
+  const commands = useJobCommands(accept, error, remove, setMessage);
   async function loadMore() {
     if (!before || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await api<Job[]>(`jobs?limit=${pageSize + 1}&compact=true&before_id=${before}`);
+      const query = new URLSearchParams({
+        limit: String(pageSize + 1),
+        compact: "true",
+        before_id: before,
+      });
+      const cursor = jobs.find((job) => job.id === before);
+      if (cursor) query.set("before_created_at", String(cursor.created_at));
+      const page = await api<Job[]>("jobs?" + query);
       setHistory((prev) => mergePage(prev, page, before));
     } catch (e) {
       error(e);
@@ -139,6 +159,8 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
     }
   }
   const refresh = useCallback(async () => {
+    const start = ++revision.current;
+    const known = new Set(currentJobs.current.map((job) => job.id));
     try {
       const [status, configs, list] = await Promise.all([
         api<System>("system"),
@@ -147,7 +169,7 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
       ]);
       setSystem(status);
       setProfiles(configs);
-      setHistory((prev) => mergePage(prev, list));
+      if (revision.current === start) setHistory((prev) => refreshHistory(prev, list, known));
     } catch (e) {
       error(e);
     }
@@ -201,12 +223,14 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
     .map((j) => j.id)
     .join(",");
   useEffect(() => {
+    let live = true;
     const streams = watching
       .split(",")
       .filter(Boolean)
       .map((jobId) => {
         const stream = new EventSource(path(`jobs/${jobId}/events`));
         stream.onmessage = (e) => {
+          if (!live) return;
           const snapshot: Job = JSON.parse(e.data);
           accept(snapshot);
           if (!active(snapshot)) {
@@ -218,15 +242,25 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
           // EventSource hides HTTP status. A REST check routes an expired session to login.
           void api<Job>(`jobs/${jobId}`)
             .then((snapshot) => {
+              if (!live) return;
               accept(snapshot);
               if (!active(snapshot)) stream.close();
             })
-            .catch(error);
+            .catch((e) => {
+              if (!live) return;
+              if (e instanceof ApiError && e.code === 404) {
+                stream.close();
+                remove(jobId);
+              } else error(e);
+            });
         };
         return stream;
       });
-    return () => streams.forEach((stream) => stream.close());
-  }, [watching, accept, refresh, error]);
+    return () => {
+      live = false;
+      streams.forEach((stream) => stream.close());
+    };
+  }, [watching, accept, refresh, error, remove]);
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(""), 6000);
@@ -373,13 +407,15 @@ function App() {
     );
   if (!user) return <Login loggedIn={setUser} disconnected={offline} />;
   return (
-    <Workspace
-      user={user}
-      logout={async () => {
-        await api("session", "DELETE");
-        setUser(null);
-      }}
-    />
+    <ConfirmationProvider>
+      <Workspace
+        user={user}
+        logout={async () => {
+          await api("session", "DELETE");
+          setUser(null);
+        }}
+      />
+    </ConfirmationProvider>
   );
 }
 

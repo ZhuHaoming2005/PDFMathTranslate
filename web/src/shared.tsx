@@ -1,5 +1,13 @@
 import { ArrowRight, X } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 export function Dialog({
@@ -43,6 +51,54 @@ export function Dialog({
         {children}
       </section>
     </dialog>
+  );
+}
+
+type Confirm = (message: string, action?: string) => Promise<boolean>;
+const Confirmation = createContext<Confirm | null>(null);
+
+export function useConfirm() {
+  const confirm = useContext(Confirmation);
+  if (!confirm) throw new Error("Missing ConfirmationProvider");
+  return confirm;
+}
+
+export function ConfirmationProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const [prompt, setPrompt] = useState<{ message: string; action?: string }>();
+  const pending = useRef<((answer: boolean) => void) | null>(null);
+  const ask = useCallback<Confirm>(
+    (message, action) =>
+      new Promise((resolve) => {
+        pending.current?.(false);
+        pending.current = resolve;
+        setPrompt({ message, action });
+      }),
+    [],
+  );
+  useEffect(() => () => pending.current?.(false), []);
+  function settle(answer: boolean) {
+    pending.current?.(answer);
+    pending.current = null;
+    setPrompt(undefined);
+  }
+  return (
+    <Confirmation.Provider value={ask}>
+      {children}
+      {prompt && (
+        <Dialog title={t("confirmAction")} close={() => settle(false)}>
+          <p className="confirm-message">{prompt.message}</p>
+          <div className="row justify-end">
+            <button className="secondary" onClick={() => settle(false)}>
+              {t("cancel")}
+            </button>
+            <button className="action" onClick={() => settle(true)}>
+              {prompt.action ?? t("proceed")}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </Confirmation.Provider>
   );
 }
 

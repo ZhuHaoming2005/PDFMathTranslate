@@ -54,7 +54,24 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
     timeout: 20000,
   });
   await page.screenshot({ path: info.outputPath("compare.png") });
-  await page.getByRole("button", { name: "下一页" }).click();
+  const contents = page.getByRole("button", { name: "目录", exact: true });
+  await contents.click();
+  const outline = page.getByRole("navigation", { name: "目录" });
+  await expect(outline.getByText("Wave energy")).toHaveCount(0);
+  await outline.getByText("Heat transfer").click();
+  const counter = page.getByRole("textbox", { name: "当前页码" });
+  await expect(counter).toHaveValue("2");
+  await contents.click();
+  await page.keyboard.press("ArrowLeft");
+  await expect(counter).toHaveValue("1");
+  await page.keyboard.press("=");
+  await expect(page.getByText("120%", { exact: true })).toBeVisible();
+  await page.keyboard.press("-");
+  await counter.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(counter).toHaveValue("1");
+  await counter.press("Enter");
+  await page.keyboard.press("ArrowRight");
   await expect
     .poll(() =>
       page
@@ -85,6 +102,11 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
   await expect(page.getByRole("heading", { name: "Translate documents" })).toBeVisible();
   await page.getByRole("button", { name: "Cache", exact: true }).click();
   await expect(page.getByText("Entries", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear cache", exact: true }).click();
+  const clear = page.getByRole("dialog", { name: "Confirm action" });
+  await expect(clear).toContainText("Clear all cached translations?");
+  await clear.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(requests.some((url) => url.endsWith("/cache/clear"))).toBe(false);
   expect(requests.filter((url) => url.startsWith("http") && !url.includes("127.0.0.1"))).toEqual([]);
   expect(requests.some((url) => url.includes("pdf.worker"))).toBe(true);
   expect(requests.filter((url) => new URL(url).pathname.endsWith("/providers"))).toHaveLength(1);
@@ -294,7 +316,7 @@ test("member login, same-origin submission and logout in a shared workspace", as
   await page.getByTestId("pdf-input").setInputFiles(fixture("academic.pdf"));
   await page.getByRole("button", { name: "开始翻译" }).click();
   await expect(page.locator(".job")).toHaveAttribute("data-status", "queued");
-  await expect(page.getByRole("button", { name: /取消|重试/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /取消|重试|删除任务/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("team.png"), fullPage: true });
   await page.reload();
   await expect(page.getByText("academic.pdf")).toBeVisible();
@@ -369,6 +391,11 @@ test("edit protocol, quota and retry settings without an implicit provider reque
       http2: false,
     },
   });
+  await row.getByRole("button", { name: "删除" }).click();
+  const confirmation = page.getByRole("dialog", { name: "确认操作" });
+  await expect(confirmation).toContainText("确定删除此翻译服务");
+  await confirmation.getByRole("button", { name: "删除" }).click();
+  await expect(row).toHaveCount(0);
 });
 
 test("load earlier jobs without duplicate rows or losing current updates", async ({ page, request }) => {
@@ -418,13 +445,8 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
   await expect(rows).toHaveAttribute("data-status", "failed", { timeout: 60000 });
   await configure("updated");
   const keys: string[] = [];
-  const dialogs: string[] = [];
   const gate = Promise.withResolvers<void>();
   let committed: string | undefined;
-  page.on("dialog", async (dialog) => {
-    dialogs.push(dialog.message());
-    await dialog.accept();
-  });
   await page.route(`**/api/v1/jobs/${source.id}/retry*`, async (route) => {
     keys.push(route.request().headers()["idempotency-key"]);
     if (route.request().url().includes("confirm_change=true") && !committed) {
@@ -440,6 +462,9 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
   const retry = rows.last().getByRole("button", { name: "重试", exact: true });
   try {
     await retry.click();
+    const confirmation = page.getByRole("dialog", { name: "确认操作" });
+    await expect(confirmation).toContainText("updated");
+    await confirmation.getByRole("button", { name: "继续" }).click();
     await expect.poll(() => committed).toBeTruthy();
     await expect(retry).toBeDisabled();
     await page.getByRole("button", { name: "翻译服务", exact: true }).click();
@@ -452,8 +477,7 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
   await retry.click();
   await expect.poll(() => keys.length).toBe(3);
   await expect(retry).toBeEnabled();
-  expect(dialogs).toHaveLength(1);
-  expect(dialogs[0]).toContain("updated");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(keys[0]).toBeTruthy();
   expect(new Set(keys).size).toBe(1);
   await expect(rows).toHaveCount(2);
@@ -461,9 +485,20 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
     await request.get(base + "jobs")
   ).json();
   expect(history.filter((j) => j.retry_of === source.id).map((j) => j.id)).toEqual([committed]);
+  const remove = rows.last().getByRole("button", { name: "删除任务" });
+  await remove.click();
+  await page.keyboard.press("Escape");
+  await expect(rows).toHaveCount(2);
+  await remove.click();
+  await page.getByRole("dialog").getByRole("button", { name: "删除", exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  expect((await request.get(base + "jobs/" + source.id)).status()).toBe(404);
 });
 
-test("mixed page sizes stay aligned and expiry closes the preview", async ({ page, request }) => {
+test("mixed pages stay aligned and deleting a preview leaves other job details accessible", async ({
+  page,
+  request,
+}) => {
   const endpoint = (await (await request.get("/fixture")).json()).endpoint;
   const base = "/tools/pdf/api/v1/";
   const profile = await request.put(base + "profiles/mixed", {
@@ -490,6 +525,18 @@ test("mixed page sizes stay aligned and expiry closes the preview", async ({ pag
   await expect(panes).toHaveCount(2);
   const next = page.getByRole("button", { name: "下一页" });
   await expect(next).toBeEnabled();
+  const contents = page.getByRole("button", { name: "目录", exact: true });
+  await contents.click();
+  const outline = page.getByRole("navigation", { name: "目录" });
+  const child = outline.getByRole("button", { name: "Landscape" });
+  await expect(child).toHaveCount(0);
+  await outline.getByRole("button", { name: /展开或收起/ }).click();
+  await child.click();
+  const counter = page.getByRole("textbox", { name: "当前页码" });
+  await expect(counter).toHaveValue("2");
+  await contents.click();
+  await page.keyboard.press("ArrowLeft");
+  await expect(counter).toHaveValue("1");
   await next.click();
   for (const pane of await panes.all()) {
     const sheet = pane.locator("[data-page='2']");
@@ -507,4 +554,13 @@ test("mixed page sizes stay aligned and expiry closes the preview", async ({ pag
   );
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(panes).toHaveCount(0);
+  const other = { ...snapshot, id: "other", filename: "other.pdf" };
+  await page.route("**/api/v1/jobs?*", (route) => route.fulfill({ json: [other] }));
+  await page.route(base + "jobs/other", (route) => route.fulfill({ json: other }));
+  await page.route(job, (route) => route.fulfill({ status: 404, json: { detail: "not_found" } }));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await page.getByRole("button", { name: "other.pdf" }).click();
+  await expect(page.getByRole("dialog", { name: "other.pdf" })).toContainText("用量明细");
 });

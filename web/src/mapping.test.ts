@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergePage, updateJob, type Job } from "./api";
+import { mergePage, removeJob, refreshHistory, updateJob, type Job } from "./api";
 import { mappedViews, pageForView, visibleRange, pageOffsets, pageTop, pagePosition } from "./mapping";
 
 describe("virtual reader", () => {
@@ -96,4 +96,25 @@ it("keeps paged job history stable across a refresh and a concurrent event", () 
   expect(refreshed.jobs[0].seq).toBe(2);
   expect(refreshed.before).toBeUndefined();
   expect(first.jobs[0].seq).toBe(1);
+});
+
+it("replaces a deleted cursor and reconciles other clients' deletions without dropping newer jobs", () => {
+  const rows = Array.from(
+    { length: 130 },
+    (_, i) => ({ id: String(200 - i), seq: 1, created_at: 200 - i }) as Job,
+  );
+  const first = mergePage({ jobs: [] }, rows);
+  const trimmed = removeJob(first, first.before!);
+  expect(trimmed.before).toBe("102");
+  const recent = { ...rows[0], id: "new", created_at: 201 };
+  const incoming = rows.filter((row) => row !== rows[1] && row !== rows[99]);
+  const latest = refreshHistory(
+    { jobs: [recent, ...trimmed.jobs], before: trimmed.before },
+    incoming,
+    new Set(trimmed.jobs.map((job) => job.id)),
+  );
+  expect(latest.jobs[0]).toBe(recent);
+  expect(latest.jobs).not.toContain(rows[1]);
+  expect(latest.jobs).not.toContain(rows[99]);
+  expect(latest.before).toBe("99");
 });

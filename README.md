@@ -25,7 +25,7 @@ Translate scientific papers and compare them with the originals. pdfTrans uses [
 
 ![A bilingual PDF showing bold, italic and colored phrases and a formula in Chinese and English](docs/measurements/rich-text.png)
 
-This [test document](tests/fixtures/styles.pdf) uses repeated phrases with different styles. The [browser reader](docs/measurements/rich-reader.png) can synchronize the source and translation when the page mapping is reliable.
+This [test document](tests/fixtures/styles.pdf) uses repeated phrases with different styles. The [browser reader](docs/measurements/rich-reader.png) can synchronize the source and translation when the page mapping is reliable. Open **Contents** to follow PDF bookmarks. Use the left and right arrows to turn pages and `+` or `-` to zoom.
 
 <h2 id="demo">Online Service</h2>
 

@@ -865,7 +865,59 @@ dialog.wide {
   font-weight: 500;
   padding: 4px;
 }
+.confirm-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 20px;
+}
+.reader-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.outline {
+  width: min(280px, 78vw);
+  padding: 12px;
+  overflow: auto;
+  background: white;
+  border-top: 1px solid var(--line);
+}
+.outline ul ul {
+  padding-left: 12px;
+}
+.bookmark {
+  display: flex;
+  align-items: baseline;
+}
+.bookmark button:last-child {
+  flex: 1;
+  min-width: 0;
+}
+.outline button {
+  text-align: left;
+  padding: 7px;
+  overflow-wrap: anywhere;
+}
+.outline button:hover,
+.reader-tools [aria-expanded="true"] {
+  background: #e2f0ec;
+  color: var(--dark);
+}
+.outline p {
+  padding: 8px;
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  .outline {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 1;
+    box-shadow: 2px 0 10px #2c404825;
+  }
+}
 .panes {
+  min-width: 0;
   flex: 1;
   min-height: 0;
   display: flex;

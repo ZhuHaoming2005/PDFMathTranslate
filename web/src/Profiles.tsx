@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Pencil, Trash2, Zap, Globe, Database, LoaderCircle } from "lucide-react";
 import { api, ApiError, formatSize, type Profile, type Profiles, type ProviderList } from "./api";
-import { Dialog } from "./shared";
+import { Dialog, useConfirm } from "./shared";
 
 const providerNames: Record<string, string> = {
   openai_compatible: "OpenAI Compatible",
@@ -32,6 +32,7 @@ export function ProfileEditor({
   error: (e: unknown) => void;
 }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const existing = profiles[name];
   const [provider, setProvider] = useState(existing?.provider || "openai_compatible");
   const [preset, setPreset] = useState(existing ? existing.preset || "" : "openai");
@@ -62,7 +63,7 @@ export function ProfileEditor({
       action === "keep" &&
       existing?.has_api_key &&
       existing.endpoint !== target &&
-      !confirm(t("confirmKeyReuse", { endpoint: target }))
+      !(await confirm(t("confirmKeyReuse", { endpoint: target })))
     )
       return;
     const optionalNumber = (key: string) => (fields.get(key) ? Number(fields.get(key)) : null);
@@ -436,6 +437,7 @@ export function ProfilePage({
   error: (e: unknown) => void;
 }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState("");
   const [results, setResults] = useState<Record<string, string>>({});
   async function test(name: string) {
@@ -456,7 +458,7 @@ export function ProfilePage({
     }
   }
   async function remove(name: string) {
-    if (confirm(t("confirmDelete"))) {
+    if (await confirm(t("confirmDelete"), t("delete"))) {
       try {
         await api("profiles/" + name, "DELETE");
         refresh();
@@ -520,10 +522,11 @@ export function ProfilePage({
 
 export function CachePage({ error }: { error: (e: unknown) => void }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const [stats, setStats] = useState<Record<string, number>>();
   const [waiting, setWaiting] = useState(false);
   async function refresh(action?: "clear" | "vacuum") {
-    if (action === "clear" && !confirm(t("confirmClear"))) return;
+    if (action === "clear" && !(await confirm(t("confirmClear")))) return;
     setWaiting(true);
     try {
       if (action) await api("cache/" + action, "POST");

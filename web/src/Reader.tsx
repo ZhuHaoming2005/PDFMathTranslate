@@ -9,7 +9,8 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, Minus, Plus, Download } from "lucide-react";
+import { Outline } from "./Outline";
+import { ListTree, ChevronLeft, ChevronRight, Minus, Plus, Download } from "lucide-react";
 import {
   GlobalWorkerOptions,
   PDFDataRangeTransport,
@@ -159,10 +160,11 @@ interface PaneProps {
   initialPage: number;
   scroller: RefObject<Move | null>;
   onPosition: (data: Position) => void;
+  loaded?: (pdf?: PDFDocumentProxy) => void;
   label: string;
 }
 
-function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, label }: PaneProps) {
+function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, loaded, label }: PaneProps) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [useNative, setUseNative] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -183,6 +185,8 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
+    setMeasured(new Map());
+    silentTop.current = null;
     let live = true;
     setFailed(false);
     setPdf(undefined);
@@ -211,6 +215,7 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
         if (live) {
           setAspect((box.height / box.width) * (pages?.[0] && pages[0].side !== "full" ? 2 : 1));
           setPdf(doc);
+          loaded?.(doc);
         }
       })
       .catch(() => {
@@ -221,10 +226,11 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
       });
     return () => {
       live = false;
+      loaded?.();
       range?.abort();
       void loading.destroy().catch(() => {});
     };
-  }, [url, pages, bytes, useNative]);
+  }, [url, pages, bytes, useNative, loaded]);
   const count = pdf ? (pages?.length ?? pdf.numPages) : 0;
   const width = Math.max(1, Math.floor((size.width - 32) * zoom));
   const offsets = useMemo(
@@ -240,10 +246,12 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, labe
       if (!count || !size.width) return;
       const box = pane.current!;
       const target = pageTop(offsets, position);
-      if (Math.abs(box.scrollTop - target) > 0.5) box.scrollTop = target;
-      // Browsers dispatch scroll asynchronously and round to physical pixels.
-      // Ignore only the echo of this write, never the next real user movement.
-      silentTop.current = box.scrollTop;
+      const previous = box.scrollTop;
+      if (Math.abs(previous - target) > 0.5) {
+        box.scrollTop = target;
+        // A clamped or rounded no-op will not dispatch a scroll event.
+        if (box.scrollTop !== previous) silentTop.current = box.scrollTop;
+      }
       setTop(box.scrollTop);
       if (!synced) onPosition({ position: pagePosition(offsets, box.scrollTop), count });
     },
@@ -312,6 +320,9 @@ export default function Reader({ job }: { job: Job }) {
   if (mapped.original.length) choices.unshift("compare");
   for (const file of job.manifest) if (file.kind !== "glossary") choices.push(file.kind);
   const [view, setView] = useState<View>(mapped.original.length ? "compare" : mapped.kind);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [documentPdf, setDocumentPdf] = useState<PDFDocumentProxy>();
+  const reader = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [initialPage, setInitialPage] = useState(1);
   const [pos, setPos] = useState<Position>({ position: 0, count: 0 });
@@ -331,16 +342,61 @@ export default function Reader({ job }: { job: Job }) {
   const fileSize = (kind: View) =>
     kind === "source" ? sourceSize : job.manifest.find((item) => item.kind === kind)?.size;
   const current = Math.min(pos.count, Math.floor(pos.position + 0.01) + 1);
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (
+        !pos.count ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        !(event.target instanceof HTMLElement) ||
+        event.target.closest("input, textarea, select, [contenteditable]") ||
+        event.target.closest("dialog") !== reader.current?.closest("dialog")
+      )
+        return;
+      switch (event.key) {
+        case "ArrowLeft":
+          if (current > 1) left.current?.(current - 2);
+          break;
+        case "ArrowRight":
+          if (current < pos.count) left.current?.(current);
+          break;
+        case "+":
+        case "=":
+          setZoom((value) => Math.min(2, value + 0.2));
+          break;
+        case "-":
+          setZoom((value) => Math.max(0.6, value - 0.2));
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+    }
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [current, pos.count]);
   function switchTo(choice: View) {
     if (choice === view) return;
     setInitialPage(pageForView(job, view, current, choice));
     setPos({ position: 0, count: 0 });
+    setOutlineOpen(false);
     setView(choice);
   }
   return (
-    <div className="reader">
+    <div className="reader" ref={reader} tabIndex={-1}>
       <div className="reader-tools">
         <div className="filters">
+          <button
+            aria-label={t("outline")}
+            aria-expanded={outlineOpen}
+            disabled={!documentPdf}
+            onClick={() => setOutlineOpen((open) => !open)}
+          >
+            <ListTree size={18} />
+          </button>
           {choices.map((choice) => (
             <button key={choice} aria-pressed={view === choice} onClick={() => switchTo(choice)}>
               {t(choice)}
@@ -365,7 +421,10 @@ export default function Reader({ job }: { job: Job }) {
               defaultValue={current || ""}
               onFocus={(event) => event.target.select()}
               onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  reader.current?.focus({ preventScroll: true });
+                }
               }}
               onBlur={(event) => {
                 const value = Number(event.target.value);
@@ -414,41 +473,55 @@ export default function Reader({ job }: { job: Job }) {
           </a>
         </div>
       </div>
-      <div className="panes" key={view}>
-        {view === "compare" ? (
-          <>
-            <Pane
-              url={source}
-              bytes={sourceSize}
-              pages={mapped.original}
-              zoom={zoom}
-              initialPage={initialPage}
-              label={t("source")}
-              scroller={left}
-              onPosition={syncLeft}
-            />
-            <Pane
-              url={translated}
-              bytes={fileSize(mapped.kind)}
-              pages={mapped.translated}
-              zoom={zoom}
-              initialPage={initialPage}
-              label={t("mono")}
-              scroller={right}
-              onPosition={syncRight}
-            />
-          </>
-        ) : (
-          <Pane
-            url={artifact(job, view, true)}
-            bytes={fileSize(view)}
-            zoom={zoom}
-            initialPage={initialPage}
-            label={t(view)}
-            scroller={left}
-            onPosition={setPos}
+      <div className="reader-body">
+        {outlineOpen && documentPdf && (
+          <Outline
+            pdf={documentPdf}
+            pages={view === "compare" ? mapped.translated : undefined}
+            jump={(index) => {
+              left.current?.(index);
+              if (window.matchMedia("(max-width: 760px)").matches) setOutlineOpen(false);
+            }}
           />
         )}
+        <div className="panes" key={view}>
+          {view === "compare" ? (
+            <>
+              <Pane
+                url={source}
+                bytes={sourceSize}
+                pages={mapped.original}
+                zoom={zoom}
+                initialPage={initialPage}
+                label={t("source")}
+                scroller={left}
+                onPosition={syncLeft}
+              />
+              <Pane
+                loaded={setDocumentPdf}
+                url={translated}
+                bytes={fileSize(mapped.kind)}
+                pages={mapped.translated}
+                zoom={zoom}
+                initialPage={initialPage}
+                label={t("mono")}
+                scroller={right}
+                onPosition={syncRight}
+              />
+            </>
+          ) : (
+            <Pane
+              loaded={setDocumentPdf}
+              url={artifact(job, view, true)}
+              bytes={fileSize(view)}
+              zoom={zoom}
+              initialPage={initialPage}
+              label={t(view)}
+              scroller={left}
+              onPosition={setPos}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

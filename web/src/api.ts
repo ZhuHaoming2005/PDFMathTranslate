@@ -176,6 +176,29 @@ export interface HistoryPage {
 
 export const pageSize = 100;
 
+export function removeJob(previous: HistoryPage, id: string): HistoryPage {
+  const jobs = previous.jobs.filter((job) => job.id !== id);
+  return { jobs, before: previous.before === id ? jobs.at(-1)?.id : previous.before };
+}
+
+// A fresh first page only proves absence within the range it covers. Retain
+// older pages and jobs added after the refresh started.
+export function refreshHistory(previous: HistoryPage, incoming: Job[], known: Set<string>): HistoryPage {
+  const latest = new Set(incoming.map((job) => job.id));
+  const boundary = incoming[pageSize];
+  const jobs = previous.jobs.filter(
+    (job) =>
+      !known.has(job.id) ||
+      latest.has(job.id) ||
+      (boundary &&
+        (job.created_at < boundary.created_at ||
+          (job.created_at === boundary.created_at && job.id < boundary.id))),
+  );
+  const before =
+    previous.before && jobs.some((job) => job.id === previous.before) ? previous.before : undefined;
+  return mergePage({ jobs, before }, incoming);
+}
+
 export function mergePage(previous: HistoryPage, incoming: Job[], before?: string): HistoryPage {
   // The extra row detects whether there is another page. Keep the furthest cursor
   // when a background refresh overlaps jobs that have already been loaded.

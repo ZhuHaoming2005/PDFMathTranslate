@@ -70,6 +70,7 @@ def main():
                     page.insert_text(
                         (50, 80), f"Example paragraph on page {number} for the reader."
                     )
+                pdf.set_toc([[1, "Overview", 1], [2, "Landscape", 2], [1, "Appendix", 3]])
                 return Response(pdf.tobytes(), media_type="application/pdf")
 
         @parent.post("/fixture/large")
