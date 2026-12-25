@@ -71,7 +71,7 @@ def test_cli_config_and_no_implicit_probe(tmp_path, backend):
     assert "Choose a configured profile" in message
 
 
-def test_remote_errors_are_bounded(tmp_path):
+def test_remote_errors_are_bounded():
     for url in (
         "file:///tmp",
         "http://key@localhost",
@@ -98,10 +98,32 @@ def test_remote_errors_are_bounded(tmp_path):
         streamed.raise_for_status()
     streamed.close()
     assert remote_error(error.value) == "Service returned HTTP 410"
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        where = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        assert "Could not reach" in invoke(tmp_path, "cache", "stats", "--server", where, code=2)
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (httpx.ConnectError, "Could not reach the pdfTrans service"),
+        (httpx.ConnectTimeout, "The pdfTrans service timed out"),
+    ],
+)
+def test_remote_connection_errors(monkeypatch, capsys, error, message):
+    from pdftrans.cli.main import main
+
+    # A bound, non-listening port can either refuse the connection or time out.
+    def fail_request(self, request):
+        raise error("sensitive transport details", request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fail_request)
+    monkeypatch.setattr(sys, "argv", ["pdftrans", "cache", "stats", "--server", "http://127.0.0.1"])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert message in output.err
+    assert "sensitive" not in output.err
+    assert "Traceback" not in output.err
 
 
 @pytest.mark.soak

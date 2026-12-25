@@ -11,8 +11,11 @@ def test_macos_uses_xdg_config_path_without_creating_it(monkeypatch, tmp_path):
     from pdftrans.config import paths
 
     monkeypatch.setattr(paths, "platform", "darwin")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    assert paths.config_path() == tmp_path / "pdftrans" / "config.toml"
+    # XDG requires a POSIX absolute path. On Windows, resolve it on the temporary drive.
+    monkeypatch.chdir(tmp_path)
+    xdg_home = "/" + tmp_path.relative_to(tmp_path.anchor).as_posix()
+    monkeypatch.setenv("XDG_CONFIG_HOME", xdg_home)
+    assert paths.config_path().resolve() == tmp_path / "pdftrans" / "config.toml"
     assert not list(tmp_path.iterdir())
 
 
