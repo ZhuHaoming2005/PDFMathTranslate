@@ -223,7 +223,7 @@ class SingleWarmWorker:
         self.ready = False
         self.idle = False
         self.isolated = False
-        self.info: dict = {}
+        self.info: dict[str, Any] = {}
         self.started = 0.0
         self._process: Any = None
         self._connection: Connection | None = None

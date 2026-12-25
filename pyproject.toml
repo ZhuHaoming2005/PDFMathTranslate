@@ -69,13 +69,25 @@ line-length = 100
 src = ["src"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "UP", "B", "ASYNC"]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "ASYNC", "S", "C901", "SIM", "PTH"]
 ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# Assertions and subprocesses are integral to the test and distribution checks.
+"tests/**/*.py" = ["S101", "S603"]
+"tests/integration/test_api.py" = ["S104", "S106"]
+"tests/integration/test_cli.py" = ["S105"]
+"tests/browser_server.py" = ["S106"]
+"tests/fixtures/large.py" = ["S311"]
+"tests/contract/test_pipeline.py" = ["S301"]
+"scripts/**/*.py" = ["S101", "S603", "S607"]
+"scripts/check_container.py" = ["S104"]
 
 [tool.pyright]
 include = ["src/pdftrans"]
 pythonVersion = "3.12"
 typeCheckingMode = "standard"
+strict = ["src/pdftrans/config", "src/pdftrans/storage", "src/pdftrans/server", "src/pdftrans/translators"]
 venvPath = "."
 venv = ".venv"
 

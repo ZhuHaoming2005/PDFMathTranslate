@@ -56,7 +56,7 @@ def publish_outputs(
     output_dir.mkdir(parents=True, exist_ok=True)
     number = 0
     while True:
-        published = []
+        published: list[Artifact] = []
         try:
             for item, source in files:
                 if check:

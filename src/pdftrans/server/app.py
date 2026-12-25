@@ -67,7 +67,7 @@ _FIELDS = {
 
 def _field_errors(exc: RequestValidationError | ValidationError) -> list[dict[str, str]]:
     # Extra-field names and error contexts can themselves contain user input.
-    errors = []
+    errors: list[dict[str, str]] = []
     for issue in exc.errors()[:10]:
         location = ".".join(part for part in issue["loc"] if part in _FIELDS)
         errors.append({"field": location or "request", "code": issue["type"]})
@@ -86,7 +86,7 @@ def _register_error_handlers(api: FastAPI) -> None:
 
     @api.exception_handler(Conflict)
     async def conflict(request: Request, exc: Conflict):
-        data: dict = {"detail": str(exc)}
+        data: dict[str, object] = {"detail": str(exc)}
         if isinstance(exc, ProfileChanged):
             data.update(previous=exc.previous, current=exc.current)
         return JSONResponse(data, status_code=409)

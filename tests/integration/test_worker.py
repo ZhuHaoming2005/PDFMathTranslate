@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import sys
@@ -44,10 +45,8 @@ def check_clean(manager):
 def memory(process):
     total = 0
     for child in [process, *process.children(recursive=True)]:
-        try:
+        with contextlib.suppress(psutil.NoSuchProcess):
             total += child.memory_info().rss
-        except psutil.NoSuchProcess:
-            pass
     return total
 
 

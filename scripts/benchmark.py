@@ -1,6 +1,7 @@
 """Measure cold CLI latency, inclusive RSS and elapsed import time against a local provider."""
 
 import argparse
+import contextlib
 import json
 import math
 import statistics
@@ -29,10 +30,8 @@ def measure(args, out, log):
             try:
                 rss = 0
                 for sub in [process, *process.children(recursive=True)]:
-                    try:
+                    with contextlib.suppress(psutil.NoSuchProcess):
                         rss += sub.memory_info().rss
-                    except psutil.NoSuchProcess:
-                        pass
                 peak = max(peak, rss)
             except psutil.NoSuchProcess:
                 pass

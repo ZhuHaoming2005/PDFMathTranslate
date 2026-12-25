@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -98,7 +98,7 @@ class TwoTierCache:
         return current
 
     @contextmanager
-    def _transaction(self) -> Iterator[int]:
+    def _transaction(self) -> Generator[int]:
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -159,7 +159,7 @@ class TwoTierCache:
         wait: Callable[[threading.Event], None],
         *,
         accept: Callable[[str], bool] | None = None,
-    ) -> Iterator[tuple[int, str | None]]:
+    ) -> Generator[tuple[int, str | None]]:
         """Elect one writer per cold key. Waiters only consume committed translations."""
         owner = None
         completed_epoch = None
@@ -274,13 +274,11 @@ class TwoTierCache:
             self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             last = self._db.execute("SELECT last_vacuum FROM metadata").fetchone()[0]
             free_pages = self._db.execute("PRAGMA freelist_count").fetchone()[0]
-            if vacuum or (time.time() - last > 86400 and free_pages > 1024):
-                if (
-                    shutil.disk_usage(self.path.parent).free
-                    > self.min_free + self.path.stat().st_size
-                ):
-                    self._db.execute("VACUUM")
-                    self._db.execute("UPDATE metadata SET last_vacuum=?", (int(time.time()),))
+            if (vacuum or (time.time() - last > 86400 and free_pages > 1024)) and (
+                shutil.disk_usage(self.path.parent).free > self.min_free + self.path.stat().st_size
+            ):
+                self._db.execute("VACUUM")
+                self._db.execute("UPDATE metadata SET last_vacuum=?", (int(time.time()),))
 
     def close(self) -> None:
         with self._lock:

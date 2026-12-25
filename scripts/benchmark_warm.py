@@ -1,6 +1,7 @@
 """Measure ten real documents through the minimal native runner with one injected model."""
 
 import argparse
+import contextlib
 import json
 import multiprocessing as mp
 import shutil
@@ -45,10 +46,8 @@ def worker(link, url, working: Path):
 def memory(process):
     total = 0
     for child in [process, *process.children(recursive=True)]:
-        try:
+        with contextlib.suppress(psutil.NoSuchProcess):
             total += child.memory_info().rss
-        except psutil.NoSuchProcess:
-            pass
     return total
 
 

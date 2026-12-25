@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
@@ -125,7 +126,7 @@ class ProviderProfile(Model):
 
         return ADAPTERS[self.provider].llm
 
-    def public(self) -> dict:
+    def public(self) -> dict[str, object]:
         from os import environ
 
         return {
@@ -136,7 +137,7 @@ class ProviderProfile(Model):
             "has_api_key": bool(self.api_key_env and environ.get(self.api_key_env)),
         }
 
-    def identity(self) -> dict:
+    def identity(self) -> dict[str, str | None]:
         return {
             "provider": self.provider,
             "endpoint": self.base_url,
@@ -245,7 +246,7 @@ class AppConfig(Model):
     defaults: Defaults = Field(default_factory=Defaults)
     profiles: dict[Name, ProviderProfile] = Field(default_factory=dict)
 
-    def job_options(self, values: dict | JobOptions | None = None) -> JobOptions:
+    def job_options(self, values: Mapping[str, object] | JobOptions | None = None) -> JobOptions:
         raw = (
             values.model_dump(exclude_unset=True)
             if isinstance(values, JobOptions)

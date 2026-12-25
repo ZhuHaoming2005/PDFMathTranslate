@@ -37,44 +37,7 @@ class Scenario:
             }
         prompt = payload["messages"][-1]["content"]
         self.prompts.append(prompt)
-        status = 200
-        if "terminologist" in prompt:
-            kind = "term"
-            text = {
-                "term_invalid": "broken",
-                "term_malformed": '[{"wrong":1}]',
-                "term_valid": '[{"src":"Essay","tgt":"文章"}]',
-            }.get(self.mode, "[]")
-            if self.mode == "term_401":
-                status = 401
-        elif "## Here is the input:" in prompt:
-            kind = "batch"
-            inputs = json.loads(prompt.rsplit("## Here is the input:", 1)[-1])
-            outputs = [{"id": row["id"], "output": self.translate(row["input"])} for row in inputs]
-            if self.mode in {"missing_tag", "strip_styles"}:
-                for row in outputs:
-                    row["output"] = re.sub(r"</?style[^>]*>", "", row["output"])
-            if self.mode == "one_missing_tag" and len(outputs) > 1:
-                for row in outputs:
-                    if "<style" in row["output"]:
-                        row["output"] = re.sub(r"</?style[^>]*>", "", row["output"])
-                        break
-            if self.mode == "short":
-                outputs = [{**row, "output": "x"} for row in outputs]
-            text = {
-                "invalid": "{",
-                "malformed": '{"bad":1}',
-                "partial": "{}",
-                "all_failed": "{}",
-            }.get(self.mode, json.dumps(outputs, ensure_ascii=False))
-        else:
-            kind = "single"
-            source = prompt.rsplit("Now translate the following text:", 1)[-1].strip()
-            if self.mode == "all_failed" or (self.mode == "partial" and len(source) > 150):
-                status = 503
-            text = self.translate(source)
-            if self.mode == "strip_styles":
-                text = re.sub(r"</?style[^>]*>", "", text)
+        kind, text, status = self._completion(prompt)
         if self.mode == "401":
             status = 401
         if self.mode == "429":
@@ -107,6 +70,50 @@ class Scenario:
         if status != 200:
             data["error"] = {"message": "mock failure", "code": str(status)}
         return status, data
+
+    def _batch(self, prompt):
+        inputs = json.loads(prompt.rsplit("## Here is the input:", 1)[-1])
+        outputs = [{"id": row["id"], "output": self.translate(row["input"])} for row in inputs]
+        if self.mode in {"missing_tag", "strip_styles"}:
+            for row in outputs:
+                row["output"] = re.sub(r"</?style[^>]*>", "", row["output"])
+        if self.mode == "one_missing_tag" and len(outputs) > 1:
+            for row in outputs:
+                if "<style" in row["output"]:
+                    row["output"] = re.sub(r"</?style[^>]*>", "", row["output"])
+                    break
+        if self.mode == "short":
+            outputs = [{**row, "output": "x"} for row in outputs]
+        return {
+            "invalid": "{",
+            "malformed": '{"bad":1}',
+            "partial": "{}",
+            "all_failed": "{}",
+        }.get(self.mode, json.dumps(outputs, ensure_ascii=False))
+
+    def _completion(self, prompt):
+        status = 200
+        if "terminologist" in prompt:
+            kind = "term"
+            text = {
+                "term_invalid": "broken",
+                "term_malformed": '[{"wrong":1}]',
+                "term_valid": '[{"src":"Essay","tgt":"文章"}]',
+            }.get(self.mode, "[]")
+            if self.mode == "term_401":
+                status = 401
+        elif "## Here is the input:" in prompt:
+            kind = "batch"
+            text = self._batch(prompt)
+        else:
+            kind = "single"
+            source = prompt.rsplit("Now translate the following text:", 1)[-1].strip()
+            if self.mode == "all_failed" or (self.mode == "partial" and len(source) > 150):
+                status = 503
+            text = self.translate(source)
+            if self.mode == "strip_styles":
+                text = re.sub(r"</?style[^>]*>", "", text)
+        return kind, text, status
 
 
 @contextmanager

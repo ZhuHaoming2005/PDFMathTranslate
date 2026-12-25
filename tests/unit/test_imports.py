@@ -76,12 +76,11 @@ def test_babeldoc_isolation():
                 assert (node.module or "").split(".")[0] != "babeldoc", path
             elif (
                 isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+            ) and (
+                getattr(node.func, "id", "") in {"__import__", "import_module"}
+                or getattr(node.func, "attr", "") == "import_module"
             ):
-                if (
-                    getattr(node.func, "id", "") in {"__import__", "import_module"}
-                    or getattr(node.func, "attr", "") == "import_module"
-                ):
-                    assert not str(node.args[0].value).startswith("babeldoc"), path
+                assert not str(node.args[0].value).startswith("babeldoc"), path
 
 
 @pytest.mark.parametrize("name", ["src/pdftrans/__main__.py", "scripts/windows/launcher.pyw"])
