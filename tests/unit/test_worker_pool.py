@@ -88,3 +88,53 @@ def test_profile_checks_cannot_starve_pdf_and_result_waits_for_release(tmp_path,
         worker.join(10)
         parent.close()
         assert not worker.is_alive()
+
+
+def test_release_defers_locked_files_and_keeps_control_pipe_responsive(tmp_path, monkeypatch):
+    parent, child = mp.Pipe()
+    maintenance = threading.Event()
+    resume = threading.Event()
+
+    def blocked(self):
+        maintenance.set()
+        assert resume.wait(10)
+
+    def locked(paths):
+        raise PermissionError("file still open")
+
+    def receive(kind):
+        assert parent.poll(5), f"missing {kind}"
+        msg = parent.recv()
+        assert msg.kind == kind
+        return msg
+
+    monkeypatch.setattr(worker_pool, "isolate_worker", lambda: None)
+    monkeypatch.setattr(worker_pool, "_run_job", lambda *_: Result(status="failed"))
+    monkeypatch.setattr(worker_pool, "remove_attempt", locked)
+    monkeypatch.setattr(worker_pool.Resources, "idle", blocked)
+    monkeypatch.setattr(assets, "load_model", object)
+    monkeypatch.setattr(assets, "diagnostics", lambda model: {})
+    monkeypatch.setattr(assets, "release_document_memory", lambda: None)
+    worker = threading.Thread(
+        target=worker_pool._worker, args=(child, 1, tmp_path / "cache", 1024), daemon=True
+    )
+    worker.start()
+    try:
+        receive("isolated")
+        receive("ready")
+        parent.send(Message(1, "run", "pdf", 1, SimpleNamespace(paths=None)))
+        receive("usage")
+        receive("result")
+        parent.send(Message(1, "release", "pdf", 1))
+        assert maintenance.wait(3)
+        parent.send(Message(1, "stats", "stats-id"))
+        assert receive("reply").job_id == "stats-id"
+        resume.set()
+        assert receive("idle").data[1] is True
+        assert worker.is_alive()
+    finally:
+        resume.set()
+        parent.send(Message(1, "stop"))
+        worker.join(10)
+        parent.close()
+        assert not worker.is_alive()

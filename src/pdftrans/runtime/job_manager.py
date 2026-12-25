@@ -57,6 +57,7 @@ def _retry_digest(job_id: str) -> str:
 
 class JobManager:
     CANCEL_GRACE = 3.0
+    RELEASE_TIMEOUT = 120.0
 
     def __init__(self, profiles: ProfileManager, workspace: WorkspaceStore, cache_path: Path):
         self.profiles = profiles
@@ -66,6 +67,8 @@ class JobManager:
         self.events: EventBus
         self._lock = threading.RLock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._release_until: float | None = None
         self._thread: threading.Thread | None = None
         self._active: str | None = None
         self._cancel_until: float | None = None
@@ -101,6 +104,7 @@ class JobManager:
 
     def close(self):
         self._stop.set()
+        self._wake.set()
         if self._thread:
             self._thread.join()
         with self._lock:
@@ -191,6 +195,7 @@ class JobManager:
                     return existing
                 self.db.insert(job, scope, key, digest)
                 committed = True
+                self._wake.set()
                 self.events.publish(job_id)
                 return job
         finally:
@@ -270,7 +275,10 @@ class JobManager:
         )
 
     def download(self, job_id: str, kind: str) -> Path:
-        """Lease an immutable, committed path. The response releases it even on disconnect."""
+        return self.lease_artifact(job_id, kind)[1]
+
+    def lease_artifact(self, job_id: str, kind: str) -> tuple[Job, Path]:
+        """Validate the snapshot and lease its file under the publication lock."""
         with self._lock:
             job = self.db.get(job_id)
             if self._expired(job):
@@ -297,7 +305,7 @@ class JobManager:
             ):
                 raise KeyError(kind)
             self.workspace.lease(job.id)
-            return path
+            return job, path
 
     def collect(self):
         self._last_gc = time.monotonic()
@@ -342,6 +350,7 @@ class JobManager:
             except (OSError, EOFError) as exc:
                 raise WorkerUnavailable("worker_lost") from exc
             self._calls[request_id] = future
+            self._wake.set()
             if name == "vacuum":
                 self._vacuum_id = request_id
                 self.worker.idle = False
@@ -365,6 +374,7 @@ class JobManager:
         if not queue:
             return
         job = queue[0]
+        self._wake.set()  # Check the next queued job promptly if this one is invalid.
         try:
             main, term = self.profiles.config.resolve(job.options)
         except ValueError:
@@ -456,6 +466,7 @@ class JobManager:
                     warnings=current.warnings + result.warnings,
                 )
         self.worker.send("release", job.id, job.attempt)
+        self._release_until = time.monotonic() + self.RELEASE_TIMEOUT
 
     def _message(self, msg: Message):
         if msg.generation != self.worker.generation:
@@ -484,7 +495,11 @@ class JobManager:
         if job.status not in {"running", "cancelling"}:
             if msg.kind == "idle" and job.status in TERMINAL:
                 self._active = None
-                self.worker.info["model_loads"] = msg.data
+                self._release_until = None
+                loads, pending = msg.data
+                if pending:
+                    self._pending_attempts.add((job.id, job.attempt))
+                self.worker.info["model_loads"] = loads
                 self.worker.idle = True
             return
         if msg.kind == "usage":
@@ -508,6 +523,7 @@ class JobManager:
             self._result(job, msg.data)
 
     def _lost(self, reason: str):
+        self._release_until = None
         self._vacuum_id = None
         for future in self._calls.values():
             if not future.done():
@@ -545,13 +561,22 @@ class JobManager:
         for message in self.worker.messages():
             self._message(message)
         now = time.monotonic()
-        if not self.worker.alive or (self._cancel_until is not None and now >= self._cancel_until):
+        if not self.worker.alive or any(
+            deadline is not None and now >= deadline
+            for deadline in (self._cancel_until, self._release_until)
+        ):
             self._reset_worker()
         elif self.worker.ready:
             self._dispatch()
 
     def _supervise(self):
-        while not self._stop.wait(0.025):
+        delay = 0.0
+        while True:
+            self._wake.wait(delay)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
+            delay = 0.025
             if time.monotonic() - self._last_gc > 60:
                 try:
                     self.collect()
@@ -560,6 +585,10 @@ class JobManager:
             with self._lock:
                 try:
                     self._tick()
+                    if self.worker.idle and not self._calls and not self._active:
+                        # New submissions, operations and shutdown wake us immediately.
+                        # Periodically check liveness and collect expired workspaces.
+                        delay = 2.0
                 except Exception as exc:
                     if not isinstance(exc, (EOFError, OSError)):
                         logger.exception("Worker supervision error")

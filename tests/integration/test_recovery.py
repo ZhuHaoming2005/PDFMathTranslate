@@ -470,3 +470,30 @@ def test_lost_worker_does_not_leave_queue_stalled_on_temporary_file_error(manage
         assert manager._active is None and manager._pending_attempts
     manager.collect()
     assert not manager._pending_attempts and not paths.staging.exists()
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_release_recovery_keeps_published_artifacts(manager, monkeypatch, timeout):
+    job = manager._change(submit(manager), status="running")
+    manager._active = job.id
+    worker = manager.worker
+    monkeypatch.setattr(worker, "send", lambda *_: None)
+    worker.ready = True
+    worker.started = 1.0
+    manager._message(
+        Message(job.generation, "result", job.id, job.attempt, staged(manager, job.id))
+    )
+    assert manager._release_until and not worker.idle
+    if timeout:
+        monkeypatch.setattr(type(worker), "alive", property(lambda _: True))
+        manager._release_until = 0
+        manager._tick()
+        assert not worker.started
+    else:
+        manager._message(Message(job.generation, "idle", job.id, job.attempt, (1, True)))
+        assert worker.idle and (job.id, job.attempt) in manager._pending_attempts
+        manager.collect()
+        assert not manager._pending_attempts
+    assert manager._active is None and manager._release_until is None
+    assert manager.db.get(job.id).status == "completed"
+    assert manager.download(job.id, "mono").read_bytes() == PAYLOAD

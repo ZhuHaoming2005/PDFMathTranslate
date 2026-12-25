@@ -79,6 +79,8 @@ class _WorkerJob:
 
     def __init__(self, msg: Message, executor: ThreadPoolExecutor, model, resources: Resources):
         self.command = msg
+        self.executor = executor
+        self.cleanup: Future[tuple[int, bool]] | None = None
         self._changed = threading.Event()
         self.tracker = JobExecutionTracker(notify=self._changed.set)
         self._progress = ProgressBuffer()
@@ -114,20 +116,32 @@ class _WorkerJob:
             connection.send(replace(self.command, kind="result", data=self.task.result()))
             self.task = None
 
-    def handle_control(self, msg: Message, connection: Connection, resources: Resources) -> bool:
-        """Return True only after the supervisor released this completed attempt."""
-        if msg.job_id != self.command.job_id or msg.attempt != self.command.attempt:
-            return False
-        if msg.kind == "cancel":
-            self.tracker.cancel()
-        if msg.kind != "release" or self.task is not None:
-            return False
+    def _release(self, resources: Resources) -> tuple[int, bool]:
         from pdftrans.engine.babeldoc.assets import model_loads, release_document_memory
 
-        remove_attempt(self.command.data.paths)
+        pending = False
+        try:
+            remove_attempt(self.command.data.paths)
+        except OSError:
+            pending = True
         resources.idle()
         release_document_memory()
-        connection.send(replace(self.command, kind="idle", data=model_loads()))
+        return model_loads(), pending
+
+    def handle_control(self, msg: Message, resources: Resources) -> None:
+        if msg.job_id != self.command.job_id or msg.attempt != self.command.attempt:
+            return
+        if msg.kind == "cancel":
+            self.tracker.cancel()
+        elif msg.kind == "release" and self.task is None and self.cleanup is None:
+            # Serialize maintenance with documents, but keep the control pipe responsive.
+            self.cleanup = self.executor.submit(self._release, resources)
+
+    def advance(self, connection: Connection) -> bool:
+        self.poll(connection)
+        if self.cleanup is None or not self.cleanup.done():
+            return False
+        connection.send(replace(self.command, kind="idle", data=self.cleanup.result()))
         return True
 
 
@@ -151,7 +165,7 @@ def _serve(
     current: _WorkerJob | None = None
     try:
         while True:
-            if connection.poll(0.015):
+            if connection.poll(0.015 if current or operations else None):
                 msg: Message = connection.recv()
                 if msg.generation != generation:
                     continue
@@ -161,11 +175,11 @@ def _serve(
                     current = _WorkerJob(msg, jobs, model, resources)
                 elif msg.kind in {"test", "clear", "stats", "vacuum"}:
                     operations[msg.job_id] = admin.submit(_operation, resources, msg.kind, msg.data)
-                elif current and current.handle_control(msg, connection, resources):
-                    current = None
+                elif current:
+                    current.handle_control(msg, resources)
             _send_replies(connection, generation, operations)
-            if current:
-                current.poll(connection)
+            if current and current.advance(connection):
+                current = None
     finally:
         if current:
             current.tracker.cancel()
