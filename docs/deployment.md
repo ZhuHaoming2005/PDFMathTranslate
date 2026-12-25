@@ -10,7 +10,7 @@ Run one server process per workspace. Give each additional instance a distinct `
 
 ## One trusted team
 
-All members can submit documents through approved profiles, inspect the same queue and usage, and download originals and results. Only a local administrator can cancel or retry jobs, test or edit profiles, and manage the cache. Use separate deployments and workspaces for users who need isolation. The server has no per-member billing.
+All members can submit documents through approved profiles, inspect the same queue and usage, and download originals and results. Only a local administrator can cancel, retry or delete jobs, test or edit profiles, and manage the cache. Use separate deployments and workspaces for users who need isolation. The server has no per-member billing.
 
 Set distinct, strong member and administrator tokens in the server environment, along with any provider credentials. Pass the variable names to the server.
 
@@ -24,7 +24,7 @@ pdftrans serve --host 0.0.0.0 --port 7860 --shared \
 - The admin token is optional in shared mode. Without one, configure profiles in TOML or with the CLI before startup. Only a local connection can use an administrator token.
 - Restrict access with a firewall or trusted network. Plain HTTP offers no transport encryption. Use a protected tunnel or same-origin TLS on untrusted links. Never proxy a login-free loopback instance to other users.
 - The built-in command ignores forwarded headers. For TLS termination in shared mode, pass `--public-origin https://pdf.example.org` and configure the proxy to set the matching public `Host`, including any nonstandard port. Restrict backend access and reject unexpected hosts at the proxy. Requests for this host use secure cookies and cannot act as local administrators, even through a loopback proxy. To serve a path prefix, use an ASGI mount with the correct `root_path`, browser-visible scheme and host. Include the trailing slash on the prefix.
-- The browser uses a same-origin `HttpOnly`, `SameSite=Strict` cookie. Sessions last 12 hours and end on restart. A new login evicts the oldest session at 1,024 sessions. After ten failed logins within one minute, the server returns HTTP 429 with `Retry-After` until the window ends. This limit applies to the direct peer, so clients behind one proxy share a limit. Scripts can use bearer authentication. Keep tokens out of URLs. Set `PDFTRANS_TOKEN` on remote CLI clients.
+- The browser uses a same-origin `HttpOnly`, `SameSite=Strict` cookie. Sessions last 12 hours and end on restart. A new login evicts the oldest session at 1,024 sessions. Browser login and Bearer requests share a limit of ten authentication failures per minute. Further attempts return HTTP 429 with `Retry-After` until the window ends. Existing browser sessions remain usable. The server counts failures by direct peer and separates the configured public host from direct local access. Users behind the same proxy still share a public limit. Configure per-client limits at the proxy if needed. Scripts can use bearer authentication. Keep tokens out of URLs. Set `PDFTRANS_TOKEN` on remote CLI clients.
 
 ## Docker
 
@@ -68,6 +68,6 @@ docker run --rm --network none -v pdftrans-data:/data pdftrans:local doctor
 .\pdftrans.cmd serve
 ```
 
-For a windowless launch, double-click `Start pdfTrans.vbs`. Use `Stop pdfTrans.vbs` for a graceful shutdown. If Windows Script Host is disabled, run `.\runtime\pythonw.exe .\runtime\launcher.pyw` and append `stop` to the command to shut down. Only the parent process starts Uvicorn. The launcher opens the browser when the server is listening. Use `pdftrans.cmd serve` for foreground logs.
+For a windowless launch, double-click `Start pdfTrans.exe`. Use `Stop pdfTrans.exe` for a graceful shutdown. Both launchers call the bundled `runtime\pythonw.exe` and `runtime\launcher.pyw` directly. No Windows Script Host installation is required. Only the parent process starts Uvicorn. The launcher opens the browser when the server is listening. Use `pdftrans.cmd serve` for foreground logs.
 
 Configuration and jobs live in your Windows user profile and survive removal of the extracted package. If runtime libraries are missing, follow Microsoft's [x64 Visual C++ Redistributable instructions](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). See [validation](validation.md#windows-portable-package) for native Windows test coverage.

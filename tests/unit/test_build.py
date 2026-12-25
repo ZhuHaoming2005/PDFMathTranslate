@@ -52,19 +52,47 @@ def test_missing_or_changed_static_asset_is_detected(tmp_path, target):
 def test_windows_archive_name_matches_its_root_and_release_version(tmp_path, monkeypatch):
     monkeypatch.setattr(windows_portable, "embed_runtime", lambda *_: None)
     monkeypatch.setattr(windows_portable, "install_packages", lambda *_: None)
+
+    def launchers(folder):
+        for action in ("Start", "Stop"):
+            (folder / f"{action} pdfTrans.exe").write_bytes(b"MZ")
+
+    monkeypatch.setattr(windows_portable, "build_launchers", launchers)
     archive = windows_portable.build(tmp_path, None)
     expected = f"pdftrans-{version('pdftrans')}-win-x64"
     assert archive == tmp_path / f"{expected}.zip"
     assert list(tmp_path.iterdir()) == [archive]
     with zipfile.ZipFile(archive) as package:
         assert all(name.startswith(expected + "/") for name in package.namelist())
+        assert not any(
+            "/measurements/" in name or name.endswith(".vbs") for name in package.namelist()
+        )
+        assert b"](docs/measurements/" not in package.read(f"{expected}/README.md")
+        assert b"](measurements/" not in package.read(f"{expected}/docs/validation.md")
         for member in (
             "runtime/launcher.pyw",
             "pdftrans.cmd",
-            "Start pdfTrans.vbs",
-            "Stop pdfTrans.vbs",
+            "Start pdfTrans.exe",
+            "Stop pdfTrans.exe",
             "tests/fixtures/academic.pdf",
             "tests/fixtures/terms.csv",
             "docs/deployment.md",
         ):
             assert package.read(f"{expected}/{member}")
+
+
+@pytest.mark.parametrize("machine, subsystem", [(0x8664, 3), (0x14C, 2), (0x8664, 2)])
+def test_windows_gui_subsystem_and_architecture(tmp_path, machine, subsystem):
+    import struct
+
+    data = bytearray(256)
+    struct.pack_into("<I", data, 60, 80)
+    struct.pack_into("<4sH", data, 80, b"PE\0\0", machine)
+    struct.pack_into("<H", data, 80 + 24 + 68, subsystem)
+    path = tmp_path / "launcher.exe"
+    path.write_bytes(data)
+    if (machine, subsystem) == (0x8664, 2):
+        windows_portable.verify_launcher(path)
+    else:
+        with pytest.raises(ValueError, match="x64 GUI"):
+            windows_portable.verify_launcher(path)

@@ -214,6 +214,8 @@ The [container checks](../scripts/check_container.py) covered shared-mode 401 an
 
 The [packager](../scripts/windows_portable.py) assembled `pdftrans-3.0.0-win-x64.zip` on Linux. Checks covered CRC, root folder, startup and shutdown scripts, 80 package metadata records against the lock, all wheel files and the official embedded `python.exe`, `pythonw.exe`, `python314.dll` and `python314.zip`. Adding the sample glossary once overwrote the output filename. The packager now derives it from the root folder and has a [regression test](../tests/unit/test_build.py).
 
+The current build compiles [two native GUI launchers](../scripts/windows/launcher.c) with `clang-cl` and the Windows SDK on Windows x64, or Zig 0.14.1 on Linux. The packager checks the PE machine and subsystem before packaging. The portable ZIP links to measurement records online. The source distribution retains those records.
+
 After the frontend build and `scripts/check_dist.py`, run `uv run --locked python scripts/windows_portable.py`. On native Windows x64, warm assets and run [`uv run --locked python scripts/check_windows.py`](../scripts/check_windows.py) to verify windowless startup, translation, rich text and shutdown.
 
 ## Reproducing the checks locally

@@ -186,7 +186,7 @@ def main():
     with tempfile.TemporaryDirectory() as blank:
         env = {**os.environ, "PATH": blank}
         if sys.platform == "win32":
-            env["PATH"] += os.pathsep + os.environ["SystemRoot"] + "\\System32"
+            env["PATH"] += os.pathsep + os.environ["SYSTEMROOT"] + "\\System32"
         assert shutil.which("node", path=env["PATH"]) is None
         for kind in ("--wheel", "--sdist"):
             run(UV, "build", kind, "--python", sys.executable, "-o", out, ROOT, env=env)
@@ -197,6 +197,7 @@ def main():
             for required in (
                 "scripts/build_hook.py",
                 "scripts/windows/launcher.pyw",
+                "scripts/windows/launcher.c",
                 "docs/api.md",
                 "docs/config.example.toml",
                 "web/index.html",

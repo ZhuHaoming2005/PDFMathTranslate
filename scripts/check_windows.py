@@ -1,5 +1,6 @@
 """Native smoke test for the unpacked, hidden Windows server and its spawned PDF helpers."""
 
+import contextlib
 import json
 import os
 import socket
@@ -21,6 +22,16 @@ from tests.fixtures.rich_text import fixture_scenario, verify_localized  # noqa:
 from tests.mock_server import mock_service  # noqa: E402
 
 
+def console_processes(parent: psutil.Process) -> set[str]:
+    found = set()
+    for child in parent.children(recursive=True):
+        with contextlib.suppress(psutil.NoSuchProcess):
+            name = child.name().lower()
+            if name in {"python.exe", "cmd.exe", "conhost.exe"}:
+                found.add(name)
+    return found
+
+
 def check(package: Path):
     if sys.platform != "win32":
         raise SystemExit("Run this test on Windows x64")
@@ -31,9 +42,9 @@ def check(package: Path):
         directory = folder / package.stem
         runtime = directory / "runtime"
         assert (directory / "docs/deployment.md").is_file()
-        assert (directory / "Start pdfTrans.vbs").is_file()
-        assert (directory / "Stop pdfTrans.vbs").is_file()
-        gui = runtime / "pythonw.exe"
+        assert not (directory / "docs/measurements").exists()
+        start = directory / "Start pdfTrans.exe"
+        stop = directory / "Stop pdfTrans.exe"
         cli = [runtime / "python.exe", "-m", "pdftrans"]
         subprocess.run([*cli, "--help"], cwd=directory, check=True)
         info = json.loads(subprocess.check_output([*cli, "doctor"], cwd=directory))
@@ -51,7 +62,7 @@ def check(package: Path):
         )
         env = dict(os.environ, PDFTRANS_CONFIG=str(profile), PDFTRANS_NO_BROWSER="1")
         console_children = set()
-        process = subprocess.Popen([gui, runtime / "launcher.pyw"], cwd=directory, env=env)
+        process = subprocess.Popen([start], cwd=folder, env=env)
         try:
             server = psutil.Process(process.pid)
             with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as http:
@@ -84,13 +95,7 @@ def check(package: Path):
                     end = time.monotonic() + 120
                     while job["status"] in ("queued", "running"):
                         assert time.monotonic() < end and process.poll() is None
-                        for child in server.children(recursive=True):
-                            try:
-                                name = child.name().lower()
-                                if name in {"python.exe", "cmd.exe", "conhost.exe"}:
-                                    console_children.add(name)
-                            except psutil.NoSuchProcess:
-                                pass
+                        console_children.update(console_processes(server))
                         time.sleep(0.075)
                         job = http.get(path).raise_for_status().json()
                     assert job["status"] == "completed" and job["summary"]["verified"], job
@@ -103,7 +108,7 @@ def check(package: Path):
                 assert not console_children, console_children
         finally:
             subprocess.run(
-                [gui, runtime / "launcher.pyw", "stop"],
+                [stop],
                 env=env,
                 cwd=directory,
                 check=True,

@@ -8,7 +8,9 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
 import tomllib
 import urllib.request
@@ -19,14 +21,68 @@ ROOT = Path(__file__).resolve().parents[1]
 PYTHON = "3.14.11"
 EMBED = f"python-{PYTHON}-embed-amd64.zip"
 SHA256 = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
-START = r"""Option Explicit
-Dim fs, shell, folder, q
-Set fs = CreateObject("Scripting.FileSystemObject")
-Set shell = CreateObject("WScript.Shell")
-folder = fs.GetParentFolderName(WScript.ScriptFullName) & "\runtime\"
-q = Chr(34)
-shell.Run q & folder & "pythonw.exe" & q & " " & q & folder & "launcher.pyw" & q & " {action}", 0, False
-"""
+
+
+def build_launchers(folder: Path) -> None:
+    source = ROOT / "scripts/windows/launcher.c"
+    for label in ("Start", "Stop"):
+        output = folder / f"{label} pdfTrans.exe"
+        flags = ["-DSTOP_SERVER"] if label == "Stop" else []
+        if sys.platform == "win32":
+            # clang-cl finds the Windows SDK and Visual Studio installation on the runner.
+            cmd = [
+                "clang-cl",
+                "/O1",
+                "/MT",
+                *flags,
+                str(source),
+                "/link",
+                "/SUBSYSTEM:WINDOWS",
+                "/MACHINE:X64",
+                "user32.lib",
+                f"/OUT:{output}",
+            ]
+        else:
+            cmd = [
+                "zig",
+                "build-exe",
+                "-target",
+                "x86_64-windows-gnu",
+                "-O",
+                "ReleaseSmall",
+                "-lc",
+                "-luser32",
+                "--subsystem",
+                "windows",
+                f"-femit-bin={output}",
+                "-cflags",
+                *flags,
+                "--",
+                str(source),
+            ]
+        subprocess.run(cmd, cwd=folder.parent, check=True)
+        verify_launcher(output)
+
+
+def verify_launcher(path: Path) -> None:
+    # A console binary can launch pythonw correctly but still flash a window.
+    data = path.read_bytes()
+    pe = struct.unpack_from("<I", data, 60)[0]
+    signature, machine = struct.unpack_from("<4sH", data, pe)
+    subsystem = struct.unpack_from("<H", data, pe + 24 + 68)[0]
+    if signature != b"PE\0\0" or machine != 0x8664 or subsystem != 2:
+        raise ValueError(f"Expected a Windows x64 GUI executable: {path.name}")
+
+
+def copy_docs(folder: Path) -> None:
+    docs = folder / "docs"
+    shutil.copytree(ROOT / "docs", docs, ignore=shutil.ignore_patterns("measurements"))
+    revision = os.environ.get("GITHUB_SHA", "work")
+    base = f"https://github.com/ZhuHaoming2005/PDFMathTranslate/blob/{revision}/docs/measurements/"
+    for path in [folder / "README.md", *docs.rglob("*.md")]:
+        text = path.read_text(encoding="utf-8")
+        relative = "docs/measurements/" if path.parent == folder else "measurements/"
+        path.write_text(text.replace("](" + relative, "](" + base), encoding="utf-8")
 
 
 def embed_runtime(runtime: Path, archive: Path | None):
@@ -112,15 +168,12 @@ def build(out: Path, embed: Path | None) -> Path:
         shutil.copyfile(ROOT / "scripts/windows/launcher.pyw", runtime / "launcher.pyw")
         for file in ("LICENSE", "README.md"):
             shutil.copyfile(ROOT / file, folder / file)
-        shutil.copytree(ROOT / "docs", folder / "docs")
+        copy_docs(folder)
         examples = folder / "tests/fixtures"
         examples.mkdir(parents=True)
         for sample in ("academic.pdf", "styles.pdf", "terms.csv"):
             shutil.copyfile(ROOT / "tests/fixtures" / sample, examples / sample)
-        for label, action in (("Start", ""), ("Stop", "stop")):
-            (folder / f"{label} pdfTrans.vbs").write_text(
-                START.format(action=action), encoding="ascii", newline="\r\n"
-            )
+        build_launchers(folder)
         (folder / "pdftrans.cmd").write_text(
             '@echo off\n"%~dp0runtime\\python.exe" -m pdftrans %*\nexit /b %errorlevel%\n',
             encoding="ascii",
@@ -135,7 +188,7 @@ def build(out: Path, embed: Path | None) -> Path:
             if corrupt := z.testzip():
                 raise RuntimeError(f"Damaged file in ZIP {corrupt}")
         target_path = out / package.name
-        os.replace(package, target_path)
+        package.replace(target_path)
         return target_path
 
 
