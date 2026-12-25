@@ -27,7 +27,9 @@ class EventBus:
             with suppress(RuntimeError, OSError):
                 loop.call_soon_threadsafe(event.set)
 
-    async def stream(self, job_id: str, last_id: int | None = None) -> AsyncIterator[dict]:
+    async def stream(
+        self, job_id: str, last_id: int | None = None
+    ) -> AsyncIterator[dict[str, object]]:
         event = asyncio.Event()
         subscriber = (asyncio.get_running_loop(), event)
         with self._lock:
@@ -52,10 +54,11 @@ class EventBus:
                     return
                 if not rows:
                     # A periodic read also recovers a commit whose wakeup was lost.
-                    try:
+                    with suppress(TimeoutError):
                         await asyncio.wait_for(event.wait(), 1.0)
-                    except TimeoutError:
-                        pass
+        except KeyError:
+            # A terminal job may be deleted between authorization and replay.
+            return
         finally:
             with self._lock:
                 self._listeners[job_id].discard(subscriber)

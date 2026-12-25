@@ -82,7 +82,7 @@ class WorkspaceStore:
     def validate_manifest(self, directory: Path, artifacts: Iterable[Artifact]) -> bool:
         if directory.is_symlink() or directory.parent.is_symlink():
             return False
-        names = set()
+        names: set[str] = set()
         for artifact in artifacts:
             name = artifact.filename
             if (

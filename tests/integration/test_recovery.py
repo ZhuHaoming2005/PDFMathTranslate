@@ -497,3 +497,32 @@ def test_release_recovery_keeps_published_artifacts(manager, monkeypatch, timeou
     assert manager._active is None and manager._release_until is None
     assert manager.db.get(job.id).status == "completed"
     assert manager.download(job.id, "mono").read_bytes() == PAYLOAD
+
+
+def test_manual_delete_ends_open_replay_and_preserves_retry(manager):
+    job = submit(manager)
+
+    async def scenario():
+        stream = manager.events.stream(job.id)
+        assert (await anext(stream))["status"] == "queued"
+        manager.cancel(job.id)
+        retry = manager.retry(job.id)
+        assert manager.delete(job.id)
+        assert await asyncio.wait_for(anext(stream, None), 2) is None
+        assert not manager.events._listeners
+        assert manager.db.get(retry.id).retry_of == job.id
+        assert (manager.workspace.inputs(retry.id) / "source.pdf").read_bytes() == PAYLOAD
+
+    asyncio.run(scenario())
+
+
+def test_delete_cannot_race_with_range_renewal(manager):
+    job = manager._change(submit(manager), status="running")
+    manager._finish(job, staged(manager, job.id))
+    manager.download(job.id, "mono")
+    manager.workspace.release(job.id)
+    with pytest.raises(Conflict, match="job_busy"):
+        manager.delete(job.id)
+    assert manager.db.get(job.id).status == "completed"
+    manager.workspace._expiry.clear()
+    assert manager.delete(job.id)

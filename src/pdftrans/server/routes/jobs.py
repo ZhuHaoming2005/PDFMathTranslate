@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import json
 import re
-import tempfile
 import zipfile
-from collections.abc import AsyncIterator, Iterator
-from contextlib import ExitStack
-from functools import partial
+from collections.abc import AsyncIterator, Generator, Iterator
+from contextlib import ExitStack, closing
 from pathlib import Path
-from typing import Annotated, BinaryIO
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -19,10 +17,11 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
 )
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 from starlette.types import Receive, Scope, Send
@@ -52,7 +51,7 @@ async def submit(
         len(form.getlist(name)) > 1 for name in form
     ):
         raise HTTPException(422, "one_pdf_per_job")
-    values = json.loads(options)
+    values: dict[str, object] | None = json.loads(options)
     if not isinstance(values, dict):
         raise HTTPException(422, "invalid_options")
     selected = services.profiles.config.job_options(values)
@@ -74,9 +73,14 @@ def jobs(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     batch_id: str | None = None,
     before_id: str | None = None,
+    before_created_at: Annotated[float | None, Query(allow_inf_nan=False)] = None,
     compact: bool = False,
 ) -> list[Job]:
-    entries = services.manager.db.jobs(limit=limit, batch_id=batch_id, before_id=before_id)
+    if before_created_at is not None and before_id is None:
+        raise HTTPException(422, "missing_before_id")
+    entries = services.manager.db.jobs(
+        limit=limit, batch_id=batch_id, before_id=before_id, before_created_at=before_created_at
+    )
     if compact:
         for entry in entries:
             entry.page_map.clear()
@@ -92,6 +96,18 @@ def jobs(
 @router.get("/jobs/{job_id}")
 def job(job_id: str, services: Services) -> Job:
     return services.manager.db.get(job_id)
+
+
+@router.delete(
+    "/jobs/{job_id}",
+    status_code=204,
+    dependencies=[Depends(admin)],
+    responses={202: {"description": "Workspace cleanup pending"}},
+)
+def delete(job_id: str, services: Services) -> Response:
+    if services.manager.delete(job_id):
+        return Response(status_code=204)
+    return JSONResponse({"cleanup_pending": True}, status_code=202)
 
 
 @router.post("/jobs/{job_id}/cancel", dependencies=[Depends(admin)])
@@ -186,47 +202,84 @@ def batch(batch_id: str, services: Services) -> BatchSummary:
     )
 
 
+class _ZipBuffer:
+    """Non-seekable output lets zipfile emit data descriptors after each file."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def write(self, data: bytes) -> int:
+        self.data.extend(data)
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.data.clear()
+
+    def drain(self) -> bytes:
+        data = bytes(self.data)
+        self.data.clear()
+        return data
+
+
+type _Entry = tuple[ExitStack, list[tuple[Path, str]]]
+
+
+def _zip_chunks(entries: list[_Entry]) -> Generator[bytes]:
+    buffer = _ZipBuffer()
+    with zipfile.ZipFile(buffer, "w", allowZip64=True) as bundle:
+        for leases, files in entries:
+            with leases:
+                for path, name in files:
+                    info = zipfile.ZipInfo.from_file(path, name)
+                    with path.open("rb") as source, bundle.open(info, "w") as target:
+                        yield buffer.drain()
+                        while chunk := source.read(1 << 20):
+                            target.write(chunk)
+                            yield buffer.drain()
+                    yield buffer.drain()
+    yield buffer.drain()
+
+
 class _ArchiveResponse(StreamingResponse):
-    def __init__(self, stream: BinaryIO):
-        self.stream = stream
+    def __init__(self, entries: list[_Entry], leases: ExitStack):
+        self.chunks = _zip_chunks(entries)
         super().__init__(
-            iter(partial(stream.read, 1 << 20), b""),
+            self.chunks,
             media_type="application/zip",
             headers={"Content-Disposition": 'attachment; filename="pdftrans.zip"'},
         )
 
+        self.leases = leases.pop_all()
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        # A disconnect can precede the first iteration of the body generator.
-        with self.stream:
+        # The first send may fail before the generator is entered.
+        with self.leases, closing(self.chunks):
             await super().__call__(scope, receive, send)
 
 
 @router.get("/batches/{batch_id}/archive", response_class=StreamingResponse)
 def archive(batch_id: str, services: Services):
     manager = services.manager
-    jobs = [j for j in manager.db.jobs(batch_id=batch_id) if manager.available(j)]
-    if not jobs:
-        raise KeyError(batch_id)
-    spool = tempfile.TemporaryFile()
-    try:
-        with zipfile.ZipFile(spool, "w", allowZip64=True) as bundle:
-            for entry in jobs:
-                # Acquire the complete set before writing anything for this job.
-                with ExitStack() as leases:
-                    files = []
-                    try:
-                        for artifact in entry.manifest:
-                            file = manager.download(entry.id, artifact.kind)
-                            leases.callback(manager.workspace.release, entry.id)
-                            files.append((file, artifact.kind))
-                    except (Expired, KeyError, FileNotFoundError):
-                        continue
-                    for file, kind in files:
-                        bundle.write(file, f"{entry.id}/{_name(entry, kind)}")
-            if not bundle.filelist:
-                raise KeyError(batch_id)
-        spool.seek(0)
-        return _ArchiveResponse(spool)
-    except BaseException:
-        spool.close()
-        raise
+    entries: list[_Entry] = []
+    with ExitStack() as leases:
+        for job in manager.db.jobs(batch_id=batch_id):
+            if not manager.available(job):
+                continue
+            # Validate a whole job before sending headers. Release its leases as
+            # soon as its last chunk is consumed, even on a slow connection.
+            with ExitStack() as group:
+                files: list[tuple[Path, str]] = []
+                try:
+                    for artifact in job.manifest:
+                        path = manager.download(job.id, artifact.kind)
+                        group.callback(manager.workspace.release, job.id)
+                        files.append((path, f"{job.id}/{_name(job, artifact.kind)}"))
+                except (Expired, KeyError, FileNotFoundError):
+                    continue
+                entries.append((leases.enter_context(group.pop_all()), files))
+        if not entries:
+            raise KeyError(batch_id)
+        return _ArchiveResponse(entries, leases)

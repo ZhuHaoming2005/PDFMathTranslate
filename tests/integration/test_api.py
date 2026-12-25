@@ -181,25 +181,29 @@ def test_lease_range_and_batch_archive(local):
     assert not manager.workspace.inputs(job_id).exists()
 
 
-def test_archive_disconnect_before_body_closes_the_temporary_file(local, monkeypatch):
+@pytest.mark.parametrize("after", [0, 1, 2])
+def test_archive_disconnect_releases_all_files(local, after):
     from pdftrans.server.routes import jobs
 
     client, manager = local
     job_id = submit(client, data={"batch_id": "papers"}).json()["id"]
     running = manager._change(manager.db.get(job_id), status="running")
     manager._finish(running, staged(manager, job_id))
-    stream = io.BytesIO()
-    monkeypatch.setattr(jobs.tempfile, "TemporaryFile", lambda: stream)
     response = jobs.archive("papers", client.app.state.container)
+    assert manager.workspace._leases[job_id]
+    sent = []
 
     async def disconnected(event):
-        assert event["type"] == "http.response.start"
-        raise RuntimeError("disconnected")
+        if len(sent) == after:
+            raise RuntimeError("disconnected")
+        sent.append(event)
 
     scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
     with pytest.raises(RuntimeError, match="disconnected"):
         asyncio.run(response(scope, None, disconnected))
-    assert stream.closed
+    assert not manager.workspace._leases[job_id]
+    if after == 2:
+        assert sent[1]["body"].startswith(b"PK") and len(sent[1]["body"]) < len(PAYLOAD)
 
 
 def test_full_batch_summary_across_pages_includes_failed_and_retried_usage(local):
@@ -249,6 +253,13 @@ def test_history_cursor_stays_stable_while_jobs_arrive(local):
     ).json()
     assert [job["id"] for job in second] == older[::-1][3:]
     assert manager.db.jobs(before_id=second[-1]["id"]) == []
+    cursor = first[-1]
+    manager.cancel(cursor["id"])
+    assert manager.delete(cursor["id"])
+    params = {"before_created_at": cursor["created_at"], "batch_id": "history"}
+    assert client.get(API + "/jobs", params=params).status_code == 422
+    params["before_id"] = cursor["id"]
+    assert client.get(API + "/jobs", params=params).json() == second
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.8", "server.local"])
@@ -598,3 +609,62 @@ def test_login_budget_is_shared_across_methods_and_separates_proxy_from_local(
             API + "/session", headers={"Origin": ORIGIN}, json={"token": "admin-test"}
         )
         assert local.json()["role"] == "admin"
+
+
+def test_delete_requires_terminal_released_job_and_cascades(local):
+    client, manager = local
+    headers = {"Idempotency-Key": "can-reuse-after-delete"}
+    job_id = submit(client, headers=headers).json()["id"]
+    route = API + "/jobs/" + job_id
+    assert client.delete(route).json()["detail"] == "job_active"
+    running = manager._change(manager.db.get(job_id), status="running")
+    manager._finish(running, staged(manager, job_id))
+    manager._active = job_id
+    assert client.delete(route).json()["detail"] == "job_busy"
+    manager._active = None
+    path = manager.download(job_id, "mono")
+    assert client.delete(route).status_code == 409 and path.exists()
+    manager.workspace.release(job_id, 0)
+    assert client.delete(route).status_code == 204
+    assert client.get(route).status_code == client.delete(route).status_code == 404
+    assert not path.exists() and not manager.workspace.inputs(job_id).exists()
+    assert not manager.db.db.execute("SELECT 1 FROM events WHERE job_id=?", (job_id,)).fetchone()
+    assert submit(client, headers=headers).json()["id"] != job_id
+
+
+def test_delete_defers_locked_files_and_blocks_members(local, monkeypatch):
+    client, manager = local
+    job_id = submit(client).json()["id"]
+    manager.cancel(job_id)
+    route = API + "/jobs/" + job_id
+    auth = client.app.state.container.auth
+    with monkeypatch.context() as patch:
+        patch.setattr(auth, "shared", True)
+        patch.setattr(auth, "member", "test")
+        assert client.delete(route, headers={"Authorization": "Bearer test"}).status_code == 403
+
+    def locked(_):
+        raise PermissionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manager.workspace, "delete", locked)
+        assert client.delete(route).status_code == 202
+    assert client.get(route).status_code == 404 and manager.workspace.inputs(job_id).exists()
+    manager.collect()
+    assert not manager.workspace.inputs(job_id).exists()
+
+
+def test_streaming_zip_bounds_chunks_and_supports_zip64(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+
+    from pdftrans.server.routes.jobs import _zip_chunks
+
+    original = b"x" * (2 * 1024 * 1024 + 123)
+    path = tmp_path / "large.pdf"
+    path.write_bytes(original)
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 1024)
+    chunks = list(_zip_chunks([(ExitStack(), [(path, "large.pdf")])]))
+    assert chunks[0].startswith(b"PK") and max(map(len, chunks)) <= 1 << 20
+    with zipfile.ZipFile(io.BytesIO(b"".join(chunks))) as archive:
+        assert archive.read("large.pdf") == original
+        assert archive.getinfo("large.pdf").compress_type == zipfile.ZIP_STORED

@@ -70,7 +70,7 @@ Available presets are `openai`, `deepseek`, `dashscope`, `gemini`, `siliconflow`
 
 `--no-cache` bypasses local translation and term cache reads and writes, concurrent request sharing and reuse between parts. With caching enabled, pdfTrans stores validated individual responses. Batches and extracted terms can be reused in later parts after native checks. Cross-job reuse requires a verified PDF with no warnings. Nonempty term pairs must also match the exported glossary. See [reuse conditions](tokens.md).
 
-The server retains job files for seven days by default. Final states, events and usage statistics remain in `state.db`. Models, fonts and local output PDFs have separate lifetimes. For sensitive documents, review workspace permissions, retention, endpoint choice and the provider's data policy.
+The server retains job files for seven days by default. Automatic expiry retains final states, events and usage statistics in `state.db`. A local administrator can [delete individual jobs](api.md#deleting-a-job) and their history. Clear the shared cache separately if necessary. Models, fonts and local output PDFs have separate lifetimes. For sensitive documents, review workspace permissions, retention, endpoint choice and the provider's data policy.
 
 ```sh
 pdftrans cache stats

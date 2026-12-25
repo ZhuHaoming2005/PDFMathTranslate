@@ -6,10 +6,10 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -28,7 +28,7 @@ class Job(BaseModel):
     id: str
     filename: str
     options: JobOptions
-    profiles: dict
+    profiles: dict[str, dict[str, str | None]]
     status: Status = "queued"
     attempt: int = 1
     generation: int = 0
@@ -40,13 +40,13 @@ class Job(BaseModel):
     batch_id: str | None = None
     retry_of: str | None = None
     has_glossary: bool = False
-    input_manifest: list[InputFile] = Field(default_factory=list)
+    input_manifest: list[InputFile] = Field(default_factory=list[InputFile])
     error: str | None = None
     progress: float = 0.0
     stage: str = ""
-    manifest: list[Artifact] = Field(default_factory=list)
-    page_map: list[PageMapping] = Field(default_factory=list)
-    warnings: list[JobWarning] = Field(default_factory=list)
+    manifest: list[Artifact] = Field(default_factory=list[Artifact])
+    page_map: list[PageMapping] = Field(default_factory=list[PageMapping])
+    warnings: list[JobWarning] = Field(default_factory=list[JobWarning])
     usage: UsageBreakdown = Field(default_factory=UsageBreakdown)
     summary: ParagraphSummary = Field(default_factory=ParagraphSummary)
     artifacts_missing: bool = False
@@ -131,7 +131,7 @@ class StateDB:
                 db.execute("PRAGMA user_version=4")
 
     @contextmanager
-    def _write(self) -> Iterator[sqlite3.Connection]:
+    def _write(self) -> Generator[sqlite3.Connection]:
         with self._lock:
             self.db.execute("BEGIN IMMEDIATE")
             try:
@@ -180,7 +180,7 @@ class StateDB:
             )
             db.execute("INSERT INTO events VALUES(?,?,?)", (job.id, job.seq, snapshot))
 
-    def update(self, old: Job, **changes) -> Job:
+    def update(self, old: Job, **changes: object) -> Job:
         job = old.model_copy(update={**changes, "seq": old.seq + 1, "updated_at": time.time()})
         snapshot = job.model_dump_json()
         with self._write() as db:
@@ -202,6 +202,13 @@ class StateDB:
                 raise Conflict("stale_job")
             db.execute("INSERT INTO events VALUES(?,?,?)", (old.id, job.seq, snapshot))
         return job
+
+    def delete(self, job: Job) -> None:
+        """Remove the snapshot, idempotency binding and cascading event journal."""
+        with self._write() as db:
+            deleted = db.execute("DELETE FROM jobs WHERE id=? AND seq=?", (job.id, job.seq))
+            if deleted.rowcount != 1:
+                raise Conflict("stale_job")
 
     def get(self, job_id: str) -> Job:
         with self._lock:
@@ -238,17 +245,22 @@ class StateDB:
         limit: int | None = None,
         batch_id: str | None = None,
         before_id: str | None = None,
+        before_created_at: float | None = None,
     ) -> list[Job]:
         sql = "SELECT snapshot FROM jobs"
-        args = []
-        filters = []
+        args: list[str | int | float] = []
+        filters: list[str] = []
         if status:
             filters.append("status=?")
             args.append(status)
         if batch_id is not None:
             filters.append("batch_id=?")
             args.append(batch_id)
-        if before_id is not None:
+        if before_id is not None and before_created_at is not None:
+            # The boundary row can disappear between requests.
+            filters.append("(created,id) < (?,?)")
+            args.extend((before_created_at, before_id))
+        elif before_id is not None:
             filters.append("(created,id) < (SELECT created,id FROM jobs WHERE id=?)")
             args.append(before_id)
         if filters:
@@ -261,10 +273,16 @@ class StateDB:
             rows = self.db.execute(sql, args).fetchall()
         return [Job.model_validate_json(row[0]) for row in rows]
 
-    def since(self, job_id: str, seq: int, limit: int = 64) -> list[dict]:
+    def since(self, job_id: str, seq: int, limit: int = 64) -> list[dict[str, Any]]:
         with self._lock:
+            # One indexed read distinguishes an idle stream (NULL) from a deleted job.
             rows = self.db.execute(
-                "SELECT snapshot FROM events WHERE job_id=? AND seq>? ORDER BY seq LIMIT ?",
-                (job_id, seq, limit),
+                "SELECT e.snapshot FROM jobs j LEFT JOIN events e "
+                "ON j.id=e.job_id AND e.seq>? WHERE j.id=? ORDER BY e.seq LIMIT ?",
+                (seq, job_id, limit),
             ).fetchall()
+            if not rows:
+                raise KeyError(job_id)
+            if rows[0][0] is None:
+                return []
         return [json.loads(row[0]) for row in rows]

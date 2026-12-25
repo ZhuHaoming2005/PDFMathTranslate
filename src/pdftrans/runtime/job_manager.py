@@ -31,8 +31,11 @@ class Expired(Exception):
     pass
 
 
+type ProfileSnapshot = dict[str, dict[str, str | None]]
+
+
 class ProfileChanged(Conflict):
-    def __init__(self, previous: dict, current: dict):
+    def __init__(self, previous: ProfileSnapshot, current: ProfileSnapshot):
         self.previous = previous
         self.current = current
         super().__init__("profile_changed")
@@ -42,7 +45,7 @@ class WorkerUnavailable(Exception):
     """No valid acknowledgement arrived from the worker."""
 
 
-def _snapshot(options: JobOptions, main: ProviderProfile, term: ProviderProfile) -> dict:
+def _snapshot(options: JobOptions, main: ProviderProfile, term: ProviderProfile) -> ProfileSnapshot:
     profiles = {"main": main.identity()}
     if options.extract_terms:
         profiles["term"] = term.identity()
@@ -77,6 +80,7 @@ class JobManager:
         self._calls: dict[str, Future] = {}
         self._vacuum_id: str | None = None
         self._last_gc = 0.0
+        self._cleanup_lock = threading.Lock()
         self._pending_deletions: set[str] = set()
         self._pending_attempts: set[tuple[str, int]] = set()
         self._restart_after = 0.0
@@ -307,7 +311,34 @@ class JobManager:
             self.workspace.lease(job.id)
             return job, path
 
+    def delete(self, job_id: str) -> bool:
+        """Revoke access atomically, then remove files outside the dispatch lock."""
+        with self._cleanup_lock:
+            with self._lock:
+                job = self.db.get(job_id)
+                if job.status not in TERMINAL:
+                    raise Conflict("job_active")
+                if self._active == job_id or self.workspace.busy(job_id):
+                    raise Conflict("job_busy")
+                self.db.delete(job)
+                self.events.publish(job_id)
+            return self._remove_files(job_id)
+
+    def _remove_files(self, job_id: str) -> bool:
+        try:
+            self.workspace.delete(job_id)
+        except OSError:
+            self._pending_deletions.add(job_id)
+            logger.warning("Will retry workspace cleanup for job %s", job_id)
+            return False
+        self._pending_deletions.discard(job_id)
+        return True
+
     def collect(self):
+        with self._cleanup_lock:
+            self._collect()
+
+    def _collect(self):
         self._last_gc = time.monotonic()
         for job_id in self.db.due(time.time()):
             with self._lock:
@@ -318,12 +349,7 @@ class JobManager:
         # Expired jobs cannot acquire another lease. Avoid holding the dispatch
         # lock during removal, and retry a temporarily busy file on the next pass.
         for job_id in self._pending_deletions.copy():
-            try:
-                self.workspace.delete(job_id)
-            except OSError:
-                logger.warning("Will retry workspace cleanup for job %s", job_id)
-            else:
-                self._pending_deletions.discard(job_id)
+            self._remove_files(job_id)
         for job_id, attempt in self._pending_attempts.copy():
             self._clean_attempt(job_id, attempt)
 
@@ -337,7 +363,9 @@ class JobManager:
         else:
             self._pending_attempts.discard((job_id, attempt))
 
-    def operation(self, name: str, profile: ProviderProfile | None = None, *, timeout: float = 200):
+    def operation(
+        self, name: str, profile: ProviderProfile | None = None, *, timeout: float = 200
+    ) -> dict[str, object]:
         request_id = uuid.uuid4().hex
         future: Future = Future()
         with self._lock:
