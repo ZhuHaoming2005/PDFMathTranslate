@@ -568,3 +568,33 @@ def test_public_origin_requires_https_without_credentials_or_path(value):
 def test_public_origin_requires_shared_mode():
     with pytest.raises(ValueError, match="shared mode"):
         Auth(ServerSettings(public_origin="https://team.example"))
+
+
+def test_login_budget_is_shared_across_methods_and_separates_proxy_from_local(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TEAM", "member-test")
+    monkeypatch.setenv("ADMIN", "admin-test")
+    container = services(
+        tmp_path,
+        shared=True,
+        member_token_env="TEAM",
+        admin_token_env="ADMIN",
+        public_origin="https://team.example",
+    )
+    container.auth.MAX_LOGIN_FAILURES = 2
+    with TestClient(create_app(container), base_url=ORIGIN, client=LOCAL) as client:
+        headers = {"Host": "team.example", "Origin": "https://team.example"}
+        auth = {**headers, "Authorization": "Bearer invalid"}
+        assert client.get(API + "/jobs", headers=auth).status_code == 401
+        member = {**headers, "Authorization": "Bearer member-test"}
+        assert client.get(API + "/jobs", headers=member).status_code == 200
+        assert (
+            client.post(API + "/session", headers=headers, json={"token": "bad"}).status_code == 401
+        )
+        limited = client.get(API + "/jobs", headers=auth)
+        assert limited.status_code == 429 and int(limited.headers["retry-after"]) > 0
+        local = client.post(
+            API + "/session", headers={"Origin": ORIGIN}, json={"token": "admin-test"}
+        )
+        assert local.json()["role"] == "admin"

@@ -64,7 +64,7 @@ class Auth:
         self.public_origin = settings.public_origin
         if self.public_origin and not self.shared:
             raise ValueError("A public HTTPS origin requires shared mode")
-        self._failures: OrderedDict[str, tuple[float, int]] = OrderedDict()
+        self._failures: OrderedDict[tuple[str, bool], tuple[float, int]] = OrderedDict()
         self.member = os.environ.get(settings.member_token_env or "")
         self.admin = os.environ.get(settings.admin_token_env or "")
         if not loopback(settings.host) and not settings.shared:
@@ -94,7 +94,10 @@ class Auth:
         raise HTTPException(401, "authentication_required")
 
     def _login_role(self, request: Request, token: str) -> Role:
-        peer = request.client.host if request.client else ""
+        peer = (
+            request.client.host if request.client else "",
+            bool(request.scope.get("pdftrans.public_origin")),
+        )
         now = time.monotonic()
         until, count = self._failures.get(peer, (0.0, 0))
         if now >= until:
@@ -104,15 +107,14 @@ class Auth:
                 429, "login_rate_limited", headers={"Retry-After": str(int(until - now) + 1)}
             )
         try:
-            role = self.identify(request, token)
+            # Another client on a shared proxy must not reset the failure window.
+            return self.identify(request, token)
         except HTTPException:
             self._failures[peer] = (until, count + 1)
             self._failures.move_to_end(peer)
             if len(self._failures) > 1024:
                 self._failures.popitem(last=False)
             raise
-        self._failures.pop(peer, None)
-        return role
 
     def login(self, request: Request, response: Response, token: str) -> Principal:
         if not _origin_ok(request):
@@ -151,16 +153,18 @@ class Auth:
             scheme, _, token = header.partition(" ")
             if scheme.lower() != "bearer" or not token.strip():
                 raise HTTPException(401, "invalid_authorization")
-            return Principal(self.identify(request, token))
+            return Principal(self._login_role(request, token))
         session = self.sessions.get(request.cookies.get(COOKIE, ""))
         if session and session.expires > time.time():
             if session.role == "admin" and not _local(request):
                 raise HTTPException(403, "local_admin_only")
-            if request.method not in READ_ONLY:
-                if not _origin_ok(request) or not secrets.compare_digest(
+            if request.method not in READ_ONLY and (
+                not _origin_ok(request)
+                or not secrets.compare_digest(
                     request.headers.get("x-csrf-token", "").encode(), session.csrf.encode()
-                ):
-                    raise HTTPException(403, "csrf_required")
+                )
+            ):
+                raise HTTPException(403, "csrf_required")
             return session
         # A loopback script may omit authentication. Browser writes always use a session.
         if request.method not in READ_ONLY and (
@@ -225,9 +229,9 @@ class Guard:
         try:
             self._check_request(Request(scope), path)
         except HTTPException as exc:
-            await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(
-                scope, receive, send
-            )
+            await JSONResponse(
+                {"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers
+            )(scope, receive, send)
             return
 
         received = 0
