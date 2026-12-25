@@ -38,7 +38,7 @@ curl --fail-with-body -H "Authorization: Bearer $PDFTRANS_TOKEN" \
 
 ### Events and states
 
-Each server-sent event (SSE) carries a full snapshot in `data` and an increasing per-job sequence number in `id`. Start at the latest snapshot or send `Last-Event-ID` to resume. If a write stalls for more than ten seconds, the server closes the stream. Reconnect to continue. Closing the browser leaves jobs running.
+Each server-sent event (SSE) carries a full snapshot in `data` and an increasing per-job sequence number in `id`. Start at the latest snapshot or send `Last-Event-ID` to resume. FastAPI sends a keepalive comment after 15 idle seconds. The CLI reconnects once after a dropped stream using the last accepted sequence, then polls the existing job if needed. If a write stalls for more than ten seconds, the server closes the stream. Reconnect to continue. Closing the browser leaves jobs running.
 
 Jobs typically progress from `queued` to `running` and then `completed` or `failed`. Queued jobs can be cancelled immediately. Running jobs pass through `cancelling`. An unexpected execution failure can leave a job `interrupted`. The server never automatically repeats work that already started.
 
@@ -49,15 +49,16 @@ Jobs typically progress from `queued` to `running` and then `completed` or `fail
 | `GET /system` | Version, defaults, upload limits, worker readiness, generation and actual execution providers |
 | `GET /providers` | Adapters, presets and configuration JSON Schema. Set `include_schema=false` to omit the schema. |
 | `GET /profiles` | Approved profiles and `has_api_key`. Credentials and variable names are omitted. |
-| `GET /jobs?limit=100` | Newest first by creation time and ID. Limit 500. Filter by `batch_id` and pass the last ID as `before_id` to page through older records while new jobs arrive. Set `compact=true` to leave page mappings, paragraph IDs and issue lists empty. Fetch individual jobs for the full details. |
+| `GET /jobs?limit=100` | Newest first by creation time and ID. Limit 500. Filter by `batch_id` and pass the last ID as `before_id` to page through older records. Include its `created_at` as `before_created_at` to keep the cursor valid even if that job is deleted. Set `compact=true` to leave page mappings, paragraph IDs and issue lists empty. Fetch individual jobs for the full details. |
 | `POST /jobs` | Submit one PDF. |
 | `GET /jobs/{job_id}` | Details, paragraph checks and itemized usage |
+| `DELETE /jobs/{job_id}` | Local admin. Delete a terminal job and its files. Returns 204 on completion or 202 with `{"cleanup_pending": true}` if the server must retry file cleanup. |
 | `GET /jobs/{job_id}/events` | SSE stream |
 | `POST /jobs/{job_id}/cancel` | Local admin. Request cancellation or return the current terminal snapshot. |
 | `POST /jobs/{job_id}/retry` | Local admin. Copy the input, resolve credentials again and create a job with `retry_of`. Supports `Idempotency-Key`. |
 | `GET /jobs/{job_id}/artifacts/{kind}` or `HEAD /jobs/{job_id}/artifacts/{kind}` | Retrieve a valid committed `source`, `mono`, `dual` or `glossary` file. PDFs support `?inline=true` and Range. |
 | `GET /batches/{batch_id}` | Total jobs, counts by status, downloads, warnings and itemized usage across the whole batch, including retries. |
-| `GET /batches/{batch_id}/archive` | ZIP of available completed outputs, grouped by job ID. Jobs that expire during selection are skipped. Returns 404 if no output remains. |
+| `GET /batches/{batch_id}/archive` | Streamed, uncompressed ZIP of available completed outputs, grouped by job ID. Jobs that expire during selection are skipped. Returns 404 if no output remains. |
 | `PUT /profiles/{name}` | Local admin. Create or fully replace a profile. |
 | `DELETE /profiles/{name}` | Local admin. Remove a profile. |
 | `POST /profiles/{name}/test` | Local admin. Send a short, potentially billable request using the worker's quota. |
@@ -76,6 +77,12 @@ A `null` value in `summary.failed` means verification was incomplete. Inspect `s
 `summary.style_issues`, `summary.formula_issues` and `summary.unchanged_ids` identify paragraphs with missing styles, missing formulas and unchanged responses. For example, `0:3:8` means part zero, source page three, paragraph eight. Unchanged proper names count as `skipped`. Unchanged responses with no translated paragraphs trigger `translation_unchanged`. Normal mode may return files with warnings such as `style_lost` or `formula_lost`. Strict mode returns `failed` with an empty output manifest in these cases. Forced `ocr=on` disables rich-text translation and its checks.
 
 Each output entry has `kind`, `filename`, `size` and `pages`. The mapping `{"source_page":3,"artifact_kind":"dual","artifact_page":2,"side":"right"}` places the translation of source page three on the right of bilingual page two. The reader offers independent views when it cannot synchronize pages reliably. A valid `Range: bytes=0-131071` request returns 206. An unsatisfiable range returns 416. Downloads hold a file lease that extends briefly after each read.
+
+### Deleting a job
+
+Use **Delete job** in the workspace or call `DELETE /jobs/{job_id}`. A 409 response means the job is active (`job_active`) or the worker, a reader, a download or a retry still holds its files (`job_busy`). Close previews and allow 30 seconds after the last download or range request before trying again.
+
+Deletion removes the record, its events, usage and idempotency binding. It also removes this job's input, glossary and output files. Batch totals reflect the remaining jobs. Previously downloaded copies, other jobs and shared translation cache entries are independent. Reusing a deleted job's key can create new paid work.
 
 ### Retrying safely
 

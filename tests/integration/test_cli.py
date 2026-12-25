@@ -240,7 +240,17 @@ def test_invalid_remote_token_not_in_errors(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "ending",
-    ["complete", "disconnect", "malformed", "invalid_status", "invalid_progress", "unauthorized"],
+    [
+        "complete",
+        "disconnect",
+        "resume",
+        "timeout",
+        "malformed",
+        "invalid_status",
+        "invalid_progress",
+        "nan_progress",
+        "unauthorized",
+    ],
 )
 def test_remote_wait_resumes_sse_and_falls_back_to_snapshot(ending):
     import json
@@ -257,23 +267,33 @@ def test_remote_wait_resumes_sse_and_falls_back_to_snapshot(ending):
         assert request.method == "GET"
         if request.url.path == "/jobs/a":
             return httpx.Response(200, json=final)
-        assert request.headers["last-event-id"] == "4"
+        assert request.headers["last-event-id"] == ("4" if len(requests) == 1 else "5")
         if ending == "unauthorized":
             return httpx.Response(401)
         event = json.dumps({**first, "seq": 5, "stage": "translate", "progress": 50})
         data = f": ping\n\ndata: {event}\n\n"
-        if ending == "complete":
+        if ending == "timeout" and len(requests) == 1:
+
+            class Interrupted(httpx.SyncByteStream):
+                def __iter__(self):
+                    yield data.encode()
+                    raise httpx.ReadTimeout("idle")
+
+            return httpx.Response(
+                200, headers={"Content-Type": "text/event-stream"}, stream=Interrupted()
+            )
+        if ending == "complete" or (ending in {"resume", "timeout"} and len(requests) == 2):
             # A proxy can replay an older snapshot, including a stale terminal state.
             data += "data: " + json.dumps({**final, "seq": 4, "status": "failed"}) + "\n\n"
             data += "data: " + json.dumps(final) + "\n\n"
-        elif ending == "invalid_status":
-            data += "data: " + json.dumps({**final, "status": []}) + "\n\n"
-        elif ending == "invalid_progress":
-            data += (
-                "data: " + json.dumps({**final, "status": "running", "progress": "bad"}) + "\n\n"
-            )
-        elif ending == "malformed":
-            data += "data: not json\n\n"
+        elif ending in {"invalid_status", "invalid_progress", "nan_progress", "malformed"}:
+            bad = {
+                "invalid_status": json.dumps({**final, "status": []}),
+                "invalid_progress": json.dumps({**final, "status": "running", "progress": "bad"}),
+                "nan_progress": json.dumps({**final, "progress": float("nan")}),
+                "malformed": "not json",
+            }
+            data += "data: " + bad[ending] + "\n\n"
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text=data)
 
     with httpx.Client(base_url="http://example.org", transport=httpx.MockTransport(handle)) as api:
@@ -287,6 +307,6 @@ def test_remote_wait_resumes_sse_and_falls_back_to_snapshot(ending):
         else:
             assert _wait_for_job(api, "jobs/a", first, progress) == final
             assert seen == [("queued", 0), ("translate", 50)]
-    assert requests == ["/jobs/a/events"] + (
-        [] if ending in {"complete", "unauthorized"} else ["/jobs/a"]
-    )
+    assert requests == ["/jobs/a/events"] * (
+        2 if ending in {"resume", "timeout", "disconnect"} else 1
+    ) + ([] if ending in {"complete", "unauthorized", "resume", "timeout"} else ["/jobs/a"])

@@ -7,8 +7,8 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import Generator, Iterator
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from typing import get_args
 
@@ -67,37 +67,54 @@ def endpoint_notice(api: httpx.Client, options: dict) -> list[str]:
     return notices
 
 
-def _stream_job(api: httpx.Client, path: str, job: dict, progress) -> dict | None:
-    # The service sends one complete JSON snapshot per SSE data line.
-    cursor = job.get("seq")
-    if type(cursor) is not int:
-        return None
+class _InvalidStream(Exception):
+    """Polling can recover from a malformed response without retrying the stream."""
+
+
+def _snapshots(api: httpx.Client, path: str, job_id: str, cursor: int) -> Generator[dict]:
+    # FastAPI sends one JSON snapshot per data line and idle keepalive comments.
     with api.stream("GET", path + "/events", headers={"Last-Event-ID": str(cursor)}) as stream:
         stream.raise_for_status()
         if not stream.headers.get("content-type", "").lower().startswith("text/event-stream"):
-            return None
+            raise _InvalidStream
         for line in stream.iter_lines():
             if not line.startswith("data:"):
                 continue
             try:
                 snapshot = json.loads(line[5:])
-            except (ValueError, RecursionError):
-                return None
+            except (ValueError, RecursionError) as exc:
+                raise _InvalidStream from exc
             if (
                 not isinstance(snapshot, dict)
-                or snapshot.get("id") != job["id"]
+                or snapshot.get("id") != job_id
                 or type(snapshot.get("seq")) is not int
                 or snapshot.get("status") not in get_args(Status)
                 or not isinstance(snapshot.get("stage"), str)
                 or type(snapshot.get("progress")) not in (int, float)
+                or not 0 <= snapshot["progress"] <= 100
             ):
-                return None
-            if snapshot["seq"] <= cursor:
-                continue
-            cursor = snapshot["seq"]
-            if snapshot["status"] in TERMINAL:
-                return snapshot
-            progress(snapshot["stage"] or snapshot["status"], snapshot["progress"])
+                raise _InvalidStream
+            if snapshot["seq"] > cursor:
+                cursor = snapshot["seq"]
+                yield snapshot
+
+
+def _stream_job(api: httpx.Client, path: str, job: dict, progress) -> dict | None:
+    cursor = job.get("seq")
+    if type(cursor) is not int:
+        return None
+    for _ in range(2):
+        try:
+            with closing(_snapshots(api, path, job["id"], cursor)) as snapshots:
+                for snapshot in snapshots:
+                    cursor = snapshot["seq"]
+                    if snapshot["status"] in TERMINAL:
+                        return snapshot
+                    progress(snapshot["stage"] or snapshot["status"], snapshot["progress"])
+        except (httpx.NetworkError, httpx.RemoteProtocolError, httpx.ReadTimeout):
+            continue
+        except _InvalidStream:
+            break
     return None
 
 

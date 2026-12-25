@@ -52,7 +52,7 @@ def root(version: bool = typer.Option(False, "--version", callback=_version, is_
 @app.command()
 def run(
     files: Annotated[list[Path], typer.Argument(help="One or more PDF files.")],
-    output: Annotated[Path, typer.Option("--output", "-o")] = Path("."),
+    output: Annotated[Path, typer.Option("--output", "-o")] = Path(),
     profile: Annotated[str | None, typer.Option("--profile", "-p")] = None,
     lang_in: str | None = None,
     lang_out: str | None = None,
@@ -107,7 +107,6 @@ def run(
     failures = 0
     with ExitStack() as stack:
         api = stack.enter_context(client(server)) if server else None
-        direct = None
         if api is None:
             from pdftrans.runtime.process_tree import configure_pdf_helpers
 
@@ -117,8 +116,9 @@ def run(
             console.print(f"Sending document text to {main_profile.base_url}", markup=False)
             if extract_terms and term != main_profile:
                 console.print(f"Sending terms to {term.base_url}", markup=False)
-            direct = stack.enter_context(DirectRunner(settings, release_memory=len(files) > 1))
+            runner = stack.enter_context(DirectRunner(settings, release_memory=len(files) > 1))
         else:
+            runner = api
             for notice in endpoint_notice(api, options):
                 console.print(notice, markup=False)
         for file in files:
@@ -130,11 +130,10 @@ def run(
                     def show(stage, pct, current=status, name=file.name):
                         current.update(f"{name}  {stage}  {pct:.0f}%")
 
-                    if api:
-                        result = run_remote(api, file, options, output, glossary, batch, show)
+                    if isinstance(runner, httpx.Client):
+                        result = run_remote(runner, file, options, output, glossary, batch, show)
                     else:
-                        assert direct
-                        result = direct.run(
+                        result = runner.run(
                             file,
                             output_dir=output,
                             options=options,
