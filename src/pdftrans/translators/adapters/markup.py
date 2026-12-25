@@ -12,7 +12,7 @@ _TOKEN = re.compile(r"<style id='(\d+)'>|</style>|\{v(\d+)\}")
 
 def inline_text(text: str, *, xml: bool = False) -> tuple[str, bool]:
     """HTML style elements contain CSS and would hide the text from the translator."""
-    parts = []
+    parts: list[str] = []
     offset = 0
     for token in _TOKEN.finditer(text):
         parts.append(html.escape(text[offset : token.start()], quote=False))
@@ -37,7 +37,7 @@ class _InlineParser(HTMLParser):
         self.stack: list[tuple[str, str]] = []
         self.parts: list[str] = []
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
         attributes = dict(attrs)
         marker = attributes.get("id") or ""
         end = ""
@@ -50,15 +50,15 @@ class _InlineParser(HTMLParser):
             raise TranslationError("invalid_placeholders")
         self.stack.append((tag, end))
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str):
         if not self.stack or self.stack[-1][0] != tag:
             raise TranslationError("invalid_placeholders")
         self.parts.append(self.stack.pop()[1])
 
-    def handle_data(self, data):
+    def handle_data(self, data: str):
         self.parts.append(data)
 
-    def handle_comment(self, data):
+    def handle_comment(self, data: str):
         raise TranslationError("invalid_placeholders")
 
 

@@ -2,7 +2,7 @@ import httpx
 
 from pdftrans.config.models import ProviderProfile
 
-from ..base import Adapter, prompt_for, usage_count
+from ..base import Adapter, JsonObject, ProviderData, prompt_for, response_object, usage_count
 from ..types import Payload, TranslateRequest, TranslateResponse, TranslationError
 
 
@@ -10,7 +10,7 @@ class AnthropicAdapter(Adapter):
     llm = True
 
     def prepare(self, profile: ProviderProfile, request: TranslateRequest) -> Payload:
-        body = {
+        body: dict[str, object] = {
             "model": profile.model_id,
             "messages": [{"role": "user", "content": prompt_for(request)}],
             "max_tokens": profile.options.max_tokens or 4096,
@@ -26,7 +26,7 @@ class AnthropicAdapter(Adapter):
     def authenticate(self, request: httpx.Request, key: str) -> None:
         request.headers["x-api-key"] = key
 
-    def _prompt_tokens(self, raw: dict, cached: int) -> int:
+    def _prompt_tokens(self, raw: JsonObject, cached: int) -> int:
         # Anthropic reports uncached input, cache writes and reads separately.
         return (
             super()._prompt_tokens(raw, cached)
@@ -34,11 +34,12 @@ class AnthropicAdapter(Adapter):
             + cached
         )
 
-    def parse(self, data) -> TranslateResponse:
-        reason = data.get("stop_reason")
+    def parse(self, data: ProviderData) -> TranslateResponse:
+        payload = response_object(data)
+        reason = payload.get("stop_reason")
         if reason in {"refusal", "tool_use", "pause_turn"}:
             raise TranslationError("invalid_response")
-        content = "".join(item["text"] for item in data["content"] if item["type"] == "text")
+        content = "".join(item["text"] for item in payload["content"] if item["type"] == "text")
         return TranslateResponse(
             content, truncated=reason in {"max_tokens", "model_context_window_exceeded"}
         )

@@ -82,3 +82,32 @@ def test_formula_order_can_change_but_counts_and_containing_styles_cannot():
     ):
         with pytest.raises(TranslationError, match="invalid_placeholders"):
             validate(TranslateRequest(source, "en", "zh-CN"), TranslateResponse(broken))
+
+
+def test_repeated_style_ids_match_structure_instead_of_source_order():
+    def span(content):
+        return f"<style id='1'>{content}</style>"
+
+    req = TranslateRequest(span("alpha") + span("{v0}"), "en", "zh-CN")
+    valid = span("{v0}") + span("阿尔法")
+    assert validate(req, TranslateResponse(valid.replace("'", '"'))) == valid
+    for broken in (span("{v0}阿尔法") + span(""), span("{v0}") + span("") + "阿尔法"):
+        with pytest.raises(TranslationError, match="invalid_placeholders"):
+            validate(req, TranslateResponse(broken))
+
+    nested = "<style id='2'>{v1}</style>"
+    req = TranslateRequest(span(nested + "{v0}") + span("alpha"), "en", "zh-CN")
+    valid = span("阿尔法") + span("{v0}" + nested)
+    assert validate(req, TranslateResponse(valid)) == valid
+    with pytest.raises(TranslationError, match="invalid_placeholders"):
+        validate(req, TranslateResponse(span(nested) + span("阿尔法{v0}")))
+
+
+def test_reordered_repeated_styles_do_not_trigger_batch_retry():
+    source = "<style id='2'>theorem</style><style id='2'>{v5}</style>"
+    reply = "<style id='2'>{v5}</style><style id='2'>定理</style>"
+    items = [{"id": 0, "output": reply}, {"id": 1, "output": "证明"}]
+    result = validate(
+        batch(source, "proof"), TranslateResponse(json.dumps(items)), native_row_fallback=True
+    )
+    assert json.loads(result) == items

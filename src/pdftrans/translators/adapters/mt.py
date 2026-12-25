@@ -10,7 +10,7 @@ import httpx
 from pdftrans.config.languages import language_for
 from pdftrans.config.models import ProviderProfile
 
-from ..base import Adapter, single_translation, usage_count
+from ..base import Adapter, ProviderData, response_object, single_translation, usage_count
 from ..types import Payload, TranslateRequest, TranslateResponse, TranslationError, Usage
 from .markup import inline_text
 
@@ -22,7 +22,7 @@ class AzureMTAdapter(Adapter):
             "from": language_for(profile.provider, request.lang_in),
             "to": language_for(profile.provider, request.lang_out),
         }
-        headers = {}
+        headers: dict[str, str] = {}
         if profile.options.region:
             headers["Ocp-Apim-Subscription-Region"] = profile.options.region
         text, marked = inline_text(request.text)
@@ -39,7 +39,7 @@ class AzureMTAdapter(Adapter):
     def authenticate(self, request: httpx.Request, key: str) -> None:
         request.headers["Ocp-Apim-Subscription-Key"] = key
 
-    def parse(self, data) -> TranslateResponse:
+    def parse(self, data: ProviderData) -> TranslateResponse:
         rows = single_translation(data)["translations"]
         return TranslateResponse(single_translation(rows)["text"])
 
@@ -65,8 +65,10 @@ class GoogleAdapter(Adapter):
     def authenticate(self, request: httpx.Request, key: str) -> None:
         request.headers["X-Goog-Api-Key"] = key
 
-    def parse(self, data) -> TranslateResponse:
-        return TranslateResponse(single_translation(data["data"]["translations"])["translatedText"])
+    def parse(self, data: ProviderData) -> TranslateResponse:
+        return TranslateResponse(
+            single_translation(response_object(data)["data"]["translations"])["translatedText"]
+        )
 
 
 class TencentMTAdapter(Adapter):
@@ -113,14 +115,16 @@ class TencentMTAdapter(Adapter):
             f"Signature={signature}"
         )
 
-    def usage(self, data) -> Usage:
+    def usage(self, data: ProviderData) -> Usage:
+        if not isinstance(data, dict):
+            return Usage()
         try:
             return Usage(characters=usage_count(data["Response"].get("UsedAmount")))
         except (KeyError, TypeError, AttributeError):
             return Usage()
 
-    def parse(self, data) -> TranslateResponse:
-        result = data["Response"]
+    def parse(self, data: ProviderData) -> TranslateResponse:
+        result = response_object(data)["Response"]
         if "Error" in result:
             code = result["Error"]["Code"].split(".")[0]
             if code in {"AuthFailure", "UnauthorizedOperation"}:

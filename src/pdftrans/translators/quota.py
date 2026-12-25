@@ -3,7 +3,7 @@
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
 from .types import TranslationError
@@ -63,7 +63,7 @@ class QuotaManager:
     @contextmanager
     def permit(
         self, group: str, qps: float, concurrency: int, check: Callable[[], None], deadline: float
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         bucket = self._bucket(group)
         bucket.acquire(qps, concurrency, check, deadline)
         try:

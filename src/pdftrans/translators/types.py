@@ -1,13 +1,19 @@
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import Literal, TypeGuard, cast
 
 from pydantic import BaseModel, Field
 
 BATCH_INPUT = "## Here is the input:"
 SINGLE_INPUT = "Now translate the following text:"
 _JSON_TOKENS = re.compile(r'"(?:[^"\\]++|\\.)*+"|[ \n\r\t]+')
+
+
+def is_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(
+        isinstance(row, dict) for row in cast(list[object], value)
+    )
 
 
 def _compact_json(text: str) -> str:
@@ -40,7 +46,8 @@ def _compact_example(prefix: str) -> str:
                 + separator
                 + context
             )
-    return prefix
+        case _:
+            return prefix
 
 
 class TranslationError(Exception):
@@ -69,7 +76,7 @@ class TranslateRequest:
     path: Literal["plain", "llm"] = "plain"
     purpose: Literal["main", "term", "fallback", "test"] = "main"
     glossary_digest: str = ""
-    rate_limit_params: dict = field(default_factory=dict)
+    rate_limit_params: dict[str, int | bool] = field(default_factory=dict[str, int | bool])
 
     @property
     def is_batch(self) -> bool:
@@ -102,9 +109,10 @@ class TranslateRequest:
             rows = json.loads(data)
         except (ValueError, RecursionError):
             return self
-        if not rows or not all(
-            isinstance(row, dict) and "id" in row and isinstance(row.get("input"), str)
-            for row in rows
+        if (
+            not is_rows(rows)
+            or not rows
+            or not all("id" in row and isinstance(row.get("input"), str) for row in rows)
         ):
             return self
         compact = _compact_example(prefix) + _compact_json(data)
@@ -155,7 +163,7 @@ class UsageBreakdown(BaseModel):
 class TranslateResponse:
     """Content only. The pipeline accounts for usage before parsing the response."""
 
-    text: str
+    text: str | None
     truncated: bool = False
 
 
@@ -164,7 +172,7 @@ class Payload:
     """Effective, credential-free request. Authentication is applied only at send time."""
 
     url: str
-    body: dict | list
-    params: dict[str, str] = field(default_factory=dict)
-    headers: dict[str, str] = field(default_factory=dict)
+    body: dict[str, object] | list[dict[str, str]]
+    params: dict[str, str] = field(default_factory=dict[str, str])
+    headers: dict[str, str] = field(default_factory=dict[str, str])
     response_format: Literal["text", "escaped", "inline"] = "text"

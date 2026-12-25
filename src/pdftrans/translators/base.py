@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from email.utils import parsedate_to_datetime
 from time import time
-from typing import Protocol
+from typing import Any, Protocol, TypeGuard
 
 import httpx
 
@@ -10,14 +10,27 @@ from pdftrans.config.models import ProviderProfile
 
 from .types import Payload, TranslateRequest, TranslateResponse, TranslationError, Usage
 
+type JsonObject = dict[str, Any]
+type ProviderData = JsonObject | list[Any]
+
+
+def is_object(value: object) -> TypeGuard[JsonObject]:
+    return isinstance(value, dict)
+
+
+def response_object(data: ProviderData) -> JsonObject:
+    if not isinstance(data, dict):
+        raise TranslationError("invalid_response")
+    return data
+
 
 class TranslatorAdapter(Protocol):
     llm: bool
 
     def prepare(self, profile: ProviderProfile, request: TranslateRequest) -> Payload: ...
     def authenticate(self, request: httpx.Request, key: str) -> None: ...
-    def usage(self, data: dict | list) -> Usage: ...
-    def parse(self, data: dict | list) -> TranslateResponse: ...
+    def usage(self, data: ProviderData) -> Usage: ...
+    def parse(self, data: ProviderData) -> TranslateResponse: ...
 
 
 def usage_count(value: object) -> int:
@@ -31,9 +44,9 @@ def usage_count(value: object) -> int:
     return 0
 
 
-def single_translation(rows: object) -> dict:
+def single_translation(rows: ProviderData) -> JsonObject:
     """MT adapters submit one text to one language per request."""
-    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+    if not isinstance(rows, list) or len(rows) != 1 or not is_object(rows[0]):
         raise TranslationError("invalid_response")
     return rows[0]
 
@@ -45,12 +58,12 @@ class Adapter:
         if key:
             request.headers["Authorization"] = "Bearer " + key
 
-    def _prompt_tokens(self, raw: dict, cached: int) -> int:
+    def _prompt_tokens(self, raw: JsonObject, cached: int) -> int:
         return usage_count(raw.get("prompt_tokens")) or usage_count(raw.get("input_tokens"))
 
-    def usage(self, data) -> Usage:
+    def usage(self, data: ProviderData) -> Usage:
         raw = data.get("usage") if isinstance(data, dict) else None
-        if not isinstance(raw, dict):
+        if not is_object(raw):
             return Usage()
         details = raw.get("prompt_tokens_details")
         completion = usage_count(raw.get("completion_tokens")) or usage_count(
@@ -59,7 +72,7 @@ class Adapter:
         cached = (
             usage_count(raw.get("prompt_cache_hit_tokens"))
             or usage_count(raw.get("cache_read_input_tokens"))
-            or (usage_count(details.get("cached_tokens")) if isinstance(details, dict) else 0)
+            or (usage_count(details.get("cached_tokens")) if is_object(details) else 0)
         )
         prompt = self._prompt_tokens(raw, cached)
         return Usage(

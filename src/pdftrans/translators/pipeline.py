@@ -19,7 +19,7 @@ from pdftrans.config.models import ProviderProfile, valid_header_token
 from pdftrans.storage.cache import TwoTierCache, cache_key
 
 from .adapters.markup import decode_response
-from .base import http_error
+from .base import ProviderData, http_error
 from .quota import QuotaManager
 from .registry import ADAPTERS
 from .tracker import JobExecutionTracker
@@ -33,7 +33,7 @@ type CachedSingle = Callable[[TranslateRequest, bytes, int, str], None]
 
 
 class _StatelessCookies(CookieJar):
-    def extract_cookies(self, response, request) -> None:
+    def extract_cookies(self, response: object, request: object) -> None:
         # A client is shared across profiles. Provider cookies have no job lifetime.
         pass
 
@@ -257,7 +257,7 @@ class TranslationPipeline:
             try:
                 response = client.send(request)
                 try:
-                    data = response.json()
+                    data: ProviderData = response.json()
                 except (ValueError, RecursionError):
                     data = {}
                 usage = self.adapter.usage(data)
@@ -293,7 +293,7 @@ class TranslationPipeline:
                     self.on_usage(usage)
 
 
-def test_profile(profile: ProviderProfile, resources: Resources) -> dict:
+def test_profile(profile: ProviderProfile, resources: Resources) -> dict[str, object]:
     tracker = JobExecutionTracker()
     pipeline = TranslationPipeline(profile, resources, tracker, no_cache=True)
     start = time.monotonic()

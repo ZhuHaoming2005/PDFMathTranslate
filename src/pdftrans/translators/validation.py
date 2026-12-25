@@ -3,9 +3,10 @@
 import json
 import re
 import unicodedata
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
+from collections.abc import Iterator
 
-from .types import TranslateRequest, TranslateResponse, TranslationError
+from .types import TranslateRequest, TranslateResponse, TranslationError, is_rows
 
 _TAG = re.compile(
     r"\{\s*v\s*(?P<formula>\d+)\s*\}"
@@ -29,49 +30,66 @@ def valid_text(value: object) -> bool:
     return isinstance(value, str) and not _INVALID.search(value) and has_text(value)
 
 
-def _tokens(text: str):
-    """Identify tags by type, ID and enclosing style, independent of sibling order."""
-    stack: list[tuple[str, int]] = []
+type _Key = tuple[str, str, str | None]
+type _Shape = tuple[str, tuple[int, ...]]
+type _Token = tuple[_Key, re.Match[str], str, int, bool]
+
+
+def _tokens(text: str, shapes: dict[_Shape, int]) -> Iterator[_Token]:
+    """Intern unordered subtrees so repeated style IDs retain their own formulas."""
+    stack: list[tuple[str, int, list[int]]] = []
     visible = offset = 0
     for match in _TAG.finditer(text):
         content = text[offset : match.start()]
         visible += has_text(content)
         parent = stack[-1][0] if stack else None
         filled = False
+        node = 0
         if match["formula"]:
             key = ("formula", match["formula"], parent)
+            shape = ("v" + match["formula"], ())
+            node = shapes.setdefault(shape, len(shapes) + 1)
         elif match["style"]:
             key = ("open", match["style"], parent)
-            stack.append((match["style"], visible))
+            stack.append((match["style"], visible, []))
         elif stack:
-            style, start = stack.pop()
+            style, start, children = stack.pop()
             key = ("close", style, stack[-1][0] if stack else None)
             filled = visible > start
+            shape = (style, tuple(sorted(children)))
+            node = shapes.setdefault(shape, len(shapes) + 1)
         else:
             raise TranslationError("invalid_placeholders")
-        yield key, match, content, filled
+        if node and stack:
+            stack[-1][2].append(node)
+        yield key, match, content, node, filled
         offset = match.end()
     if stack:
         raise TranslationError("invalid_placeholders")
 
 
 def _placeholders(source: str, result: str) -> list[str]:
-    """Restore source spelling while preserving the target language's word order."""
-    expected = defaultdict(deque)
-    for key, tag, _, filled in _tokens(source):
-        expected[key].append((tag[0], filled))
+    """Match structure independently of sibling order and restore source spelling."""
+    if not ("<" in source or "{" in source or "<" in result or "{" in result):
+        return [result]
+    shapes: dict[_Shape, int] = {}
+    expected: defaultdict[tuple[_Key, int], deque[str]] = defaultdict(deque)
+    required: Counter[tuple[_Key, int]] = Counter()
+    for key, tag, _, node, filled in _tokens(source, shapes):
+        expected[key, node].append(tag[0])
+        if filled:
+            required[key, node] += 1
 
     pieces: list[str] = []
     offset = 0
-    for key, tag, content, filled in _tokens(result):
-        if not expected.get(key):
+    for key, tag, content, node, filled in _tokens(result, shapes):
+        if not (originals := expected.get((key, node))):
             raise TranslationError("invalid_placeholders")
-        original, required = expected[key].popleft()
-        if required and not filled:
-            raise TranslationError("invalid_placeholders")
-        pieces.extend((content, original))
+        if filled:
+            required[key, node] -= 1
+        pieces.extend((content, originals.popleft()))
         offset = tag.end()
-    if any(expected.values()):
+    if any(expected.values()) or any(count > 0 for count in required.values()):
         raise TranslationError("invalid_placeholders")
     pieces.append(result[offset:])
     return pieces
@@ -92,18 +110,15 @@ def _single(source: str, result: str) -> str:
     return "".join(pieces)
 
 
-def _check_rows(inputs: list, items: list, native_row_fallback: bool) -> bool:
+def _check_rows(
+    inputs: list[dict[str, object]], items: list[dict[str, object]], native_row_fallback: bool
+) -> bool:
     # Keep the all-or-nothing contract for structural defects: a missing or
     # reordered ID makes it unsafe to attribute even a plausible translation.
     if not inputs or len(inputs) != len(items):
         raise ValueError
     for src, dst in zip(inputs, items, strict=True):
-        if (
-            type(dst["id"]) is not type(src["id"])
-            or src["id"] != dst["id"]
-            or not isinstance(src["input"], str)
-            or not isinstance(dst["output"], str)
-        ):
+        if type(dst["id"]) is not type(src["id"]) or src["id"] != dst["id"]:
             raise ValueError
     selective = (
         native_row_fallback
@@ -113,7 +128,10 @@ def _check_rows(inputs: list, items: list, native_row_fallback: bool) -> bool:
     changed = False
     for src, dst in zip(inputs, items, strict=True):
         try:
-            normalized = _single(src["input"], dst["output"])
+            original, output = src["input"], dst["output"]
+            if not isinstance(original, str) or not isinstance(output, str):
+                raise ValueError
+            normalized = _single(original, output)
         except TranslationError:
             if not selective:
                 raise
@@ -128,7 +146,7 @@ def _check_rows(inputs: list, items: list, native_row_fallback: bool) -> bool:
     return changed
 
 
-def unique_fields(pairs: list[tuple[str, object]]) -> dict:
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """A repeated key makes both a provider reply and its native evidence ambiguous."""
     fields = dict(pairs)
     if len(fields) != len(pairs):
@@ -141,7 +159,9 @@ def _structured(
 ) -> str:
     if text.startswith("```") and text.endswith("```"):
         text = text[3:-3].removeprefix("json").strip()
-    items = json.loads(text, object_pairs_hook=unique_fields)
+    items: dict[str, object] | list[object] | None = json.loads(
+        text, object_pairs_hook=unique_fields
+    )
     prefix, source = req.input_parts()
     # Unwrap only a recognized, unambiguous wrapper in explicit object mode.
     changed = False
@@ -153,19 +173,24 @@ def _structured(
         and len(items) == 1
         and next(iter(items)) in {"translations", "items", "results"}
     ):
-        items = next(iter(items.values()))
+        rows = next(iter(items.values()))
         changed = True
-    if not isinstance(items, list):
+    else:
+        rows = items
+    if not is_rows(rows):
         raise ValueError
     if req.purpose == "term":
-        for item in items:
+        for item in rows:
             if not all(valid_text(item[key]) for key in ("src", "tgt")):
                 raise ValueError
     elif prefix:
-        changed |= _check_rows(json.loads(source), items, native_row_fallback)
-    elif not items or not all(valid_text(row.get("output")) for row in items):
+        inputs = json.loads(source)
+        if not is_rows(inputs):
+            raise ValueError
+        changed |= _check_rows(inputs, rows, native_row_fallback)
+    elif not rows or not all(valid_text(row.get("output")) for row in rows):
         raise ValueError
-    return json.dumps(items, ensure_ascii=False) if changed else text
+    return json.dumps(rows, ensure_ascii=False) if changed else text
 
 
 def validate(

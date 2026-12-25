@@ -22,7 +22,7 @@ ADAPTERS: dict[str, TranslatorAdapter] = {
 }
 
 
-def provider_schema(*, include_schema: bool = True) -> dict:
+def provider_schema(*, include_schema: bool = True) -> dict[str, object]:
     return {
         **({"schema": ProviderProfile.model_json_schema()} if include_schema else {}),
         "providers": [

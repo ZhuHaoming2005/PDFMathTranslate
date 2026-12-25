@@ -298,34 +298,7 @@ def test_provider_contract(provider, preset, tmp_path, monkeypatch):
         calls.append(request)
         assert request.url.path == "/v1" + path
         assert request.headers[auth].startswith(prefix)
-        payload = json.loads(request.content)
-        if provider in {"azure_mt", "bing"}:
-            assert request.url.params["to"] == "zh-Hans"
-            assert request.url.params["from"] == "en"
-            assert payload == [{"Text": "source"}]
-        elif provider == "deepl":
-            assert payload["source_lang"] == "EN" and payload["target_lang"] == "ZH-HANS"
-            assert payload["text"] == ["source"]
-        elif provider == "google":
-            assert payload == {"q": "source", "source": "en", "target": "zh-CN", "format": "text"}
-        elif provider == "tencent_mt":
-            assert payload["SourceText"] == "source" and payload["Target"] == "zh"
-            assert request.headers["x-tc-action"] == "TextTranslate"
-        elif provider == "qwen_mt":
-            assert payload["translation_options"] == {
-                "source_lang": "English",
-                "target_lang": "Chinese",
-            }
-            assert payload["messages"][0]["content"] == "source"
-        else:
-            assert (
-                "Translate the following text from en to zh-CN."
-                in payload["messages"][0]["content"]
-            )
-            if provider == "azure_openai":
-                assert "model" not in payload and "api-version" in request.url.params
-            if provider == "anthropic":
-                assert "anthropic-version" in request.headers
+        _check_provider_payload(provider, request)
         if len(calls) == 1:
             return httpx.Response(503, json={"error": "busy"})
         if len(calls) == 3:
@@ -357,6 +330,34 @@ def test_provider_contract(provider, preset, tmp_path, monkeypatch):
         assert not (tmp_path / "cache.db").exists()
     finally:
         resources.close()
+
+
+def _check_provider_payload(provider, request):
+    payload = json.loads(request.content)
+    if provider in {"azure_mt", "bing"}:
+        assert request.url.params["to"] == "zh-Hans"
+        assert request.url.params["from"] == "en"
+        assert payload == [{"Text": "source"}]
+    elif provider == "deepl":
+        assert payload["source_lang"] == "EN" and payload["target_lang"] == "ZH-HANS"
+        assert payload["text"] == ["source"]
+    elif provider == "google":
+        assert payload == {"q": "source", "source": "en", "target": "zh-CN", "format": "text"}
+    elif provider == "tencent_mt":
+        assert payload["SourceText"] == "source" and payload["Target"] == "zh"
+        assert request.headers["x-tc-action"] == "TextTranslate"
+    elif provider == "qwen_mt":
+        assert payload["translation_options"] == {
+            "source_lang": "English",
+            "target_lang": "Chinese",
+        }
+        assert payload["messages"][0]["content"] == "source"
+    else:
+        assert "Translate the following text from en to zh-CN." in payload["messages"][0]["content"]
+        if provider == "azure_openai":
+            assert "model" not in payload and "api-version" in request.url.params
+        if provider == "anthropic":
+            assert "anthropic-version" in request.headers
 
 
 def test_bridge_probe_templates_placeholders_separate_counters(tmp_path, monkeypatch):

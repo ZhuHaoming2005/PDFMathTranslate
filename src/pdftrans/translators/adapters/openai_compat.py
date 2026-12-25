@@ -5,7 +5,7 @@ import httpx
 from pdftrans.config.languages import language_for
 from pdftrans.config.models import ProviderProfile
 
-from ..base import Adapter, prompt_for
+from ..base import Adapter, ProviderData, prompt_for, response_object
 from ..presets import PRESETS
 from ..types import Payload, TranslateRequest, TranslateResponse, TranslationError
 
@@ -16,7 +16,7 @@ class OpenAICompatibleAdapter(Adapter):
     def prepare(self, profile: ProviderProfile, request: TranslateRequest) -> Payload:
         opts = profile.options
         preset = PRESETS.get(profile.preset or "")
-        body = {
+        body: dict[str, object] = {
             "model": profile.model_id,
             "messages": [{"role": "user", "content": prompt_for(request)}],
         }
@@ -36,8 +36,8 @@ class OpenAICompatibleAdapter(Adapter):
                 body["reasoning_effort"] = opts.reasoning_effort
         return Payload(profile.base_url + "/chat/completions", body)
 
-    def parse(self, data) -> TranslateResponse:
-        choice = data["choices"][0]
+    def parse(self, data: ProviderData) -> TranslateResponse:
+        choice = response_object(data)["choices"][0]
         reason = choice.get("finish_reason")
         message = choice["message"]
         if reason in {"content_filter", "tool_calls", "function_call", "refusal"} or message.get(
@@ -51,7 +51,9 @@ class AzureOpenAIAdapter(OpenAICompatibleAdapter):
     def prepare(self, profile: ProviderProfile, request: TranslateRequest) -> Payload:
         payload = super().prepare(profile, request)
         deployment = quote(profile.model_id, safe="")
-        body = dict(payload.body)
+        if not isinstance(payload.body, dict):
+            raise TranslationError("invalid_request")
+        body = payload.body.copy()
         body.pop("model")
         return Payload(
             f"{profile.base_url}/openai/deployments/{deployment}/chat/completions",

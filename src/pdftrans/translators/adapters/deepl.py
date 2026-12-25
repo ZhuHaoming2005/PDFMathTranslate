@@ -3,7 +3,7 @@ import httpx
 from pdftrans.config.languages import language_for
 from pdftrans.config.models import ProviderProfile
 
-from ..base import Adapter, single_translation, usage_count
+from ..base import Adapter, ProviderData, response_object, single_translation, usage_count
 from ..types import Payload, TranslateRequest, TranslateResponse, Usage
 from .markup import inline_text
 
@@ -11,7 +11,7 @@ from .markup import inline_text
 class DeepLAdapter(Adapter):
     def prepare(self, profile: ProviderProfile, request: TranslateRequest) -> Payload:
         text, marked = inline_text(request.text, xml=True)
-        body = {
+        body: dict[str, object] = {
             "text": [text],
             "source_lang": language_for("deepl", request.lang_in, source=True),
             "target_lang": language_for("deepl", request.lang_out),
@@ -28,11 +28,13 @@ class DeepLAdapter(Adapter):
     def authenticate(self, request: httpx.Request, key: str) -> None:
         request.headers["Authorization"] = "DeepL-Auth-Key " + key
 
-    def usage(self, data) -> Usage:
+    def usage(self, data: ProviderData) -> Usage:
+        if not isinstance(data, dict):
+            return Usage()
         try:
             return Usage(characters=usage_count(data["translations"][0].get("billed_characters")))
         except (KeyError, IndexError, TypeError, AttributeError):
             return Usage()
 
-    def parse(self, data) -> TranslateResponse:
-        return TranslateResponse(single_translation(data["translations"])["text"])
+    def parse(self, data: ProviderData) -> TranslateResponse:
+        return TranslateResponse(single_translation(response_object(data)["translations"])["text"])

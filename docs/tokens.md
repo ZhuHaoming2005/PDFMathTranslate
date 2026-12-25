@@ -18,7 +18,7 @@
 
 A hit reuses the earlier wording. Fresh sampling may produce a different translation. Verification covers response structure, layout and extractable text. Review language quality separately. Update `model_revision` when the model changes. Use `--no-cache` to regenerate text or prevent local translation cache writes.
 
-You can leave older cache entries in place. Reads recheck visible text, formulas and style placeholders. One thread replaces an invalid individual record. Batch and term checks use a [shared tracking reader](../src/pdftrans/engine/babeldoc/tracking.py) that rejects duplicate JSON fields. To apply typesetting repairs to an existing PDF, retranslate the source.
+You can leave older cache entries in place. Reads recheck visible text, formulas and style placeholders. One thread replaces an invalid individual record. Batch and term checks use a [shared tracking reader](../src/pdftrans/engine/babeldoc/compatibility/tracking.py) that rejects duplicate JSON fields. To apply typesetting repairs to an existing PDF, retranslate the source.
 
 [Retry idempotency](api.md#retrying-safely) still applies with `--no-cache`. Repeating the same retry request and key creates only one job.
 
@@ -26,7 +26,7 @@ You can leave older cache entries in place. Reads recheck visible text, formulas
 
 ### Batch reuse requirements
 
-The [pipeline](../src/pdftrans/translators/pipeline.py) stores accepted translations separately from raw provider responses. The [acceptance checks](../src/pdftrans/engine/babeldoc/accepted.py) require the following evidence.
+The [pipeline](../src/pdftrans/translators/pipeline.py) stores accepted translations separately from raw provider responses. The [acceptance checks](../src/pdftrans/engine/babeldoc/compatibility/accepted.py) require the following evidence.
 
 1. Before cross-job storage, `translation.json.zst` must cover expected parts and pages. At least one paragraph must be translated. Outputs must reopen and pass checks for formulas, styles, mapping and integrity without warnings.
 2. Recorded prompt and returned result digests must match the callback. Every row ID must appear exactly once. Directly accepted rows must be error-free and match the paragraph source and final output. Repeated batches need independent, complete evidence with identical answers each time.
@@ -40,7 +40,7 @@ Missing, corrupt or unmatched tracking records, or individual files over 16 MiB,
 
 ### Automatic term extraction
 
-`--extract-terms` defaults to off. [Term verification](../src/pdftrans/engine/babeldoc/terms.py) matches prompts, replies and occurrence counts per part. Each source term must occur literally in the input. Its pair must appear in the engine frequency record and selected glossary. Cross-job reuse also checks the final CSV. A failed pair invalidates that extraction as a whole. Results from separate extractions stay separate.
+`--extract-terms` defaults to off. [Term verification](../src/pdftrans/engine/babeldoc/compatibility/terms.py) matches prompts, replies and occurrence counts per part. Each source term must occur literally in the input. Its pair must appear in the engine frequency record and selected glossary. Cross-job reuse also checks the final CSV. A failed pair invalidates that extraction as a whole. Results from separate extractions stay separate.
 
 The term cache stores source positions within the same request, translated terms and verification digests. Identical source and target terms are reconstructed by position. A verified `[]` produces no term file, including on replay. Missing replies, authentication failure, truncation, malformed data or an absent CSV cannot establish a valid empty list.
 
