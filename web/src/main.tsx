@@ -7,14 +7,9 @@ import "./style.css";
 import {
   api,
   ApiError,
+  conditionalGet,
   active,
   session,
-  updateJob,
-  mergePage,
-  refreshHistory,
-  removeJob,
-  pageSize,
-  type HistoryPage,
   path,
   type Job,
   type Profiles,
@@ -22,6 +17,7 @@ import {
   type Session,
   type ProviderList,
 } from "./api";
+import { updateJob, mergePage, refreshHistory, removeJob, pageSize, type HistoryPage } from "./history";
 import { ConfirmationProvider } from "./shared";
 import { Composer } from "./Composer";
 import { Jobs } from "./Jobs";
@@ -126,12 +122,14 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
   );
   // Ignore pre-deletion responses without retaining deleted job IDs.
   const revision = useRef(0);
+  const listTag = useRef<string | undefined>(undefined);
   const currentJobs = useRef(jobs);
   useEffect(() => {
     currentJobs.current = jobs;
   }, [jobs]);
   const remove = useCallback((id: string) => {
     revision.current++;
+    listTag.current = undefined;
     setHistory((prev) => removeJob(prev, id));
   }, []);
   const accept = useCallback(
@@ -160,18 +158,23 @@ function Workspace({ user, logout }: { user: Session; logout: () => void }) {
   }
   const refresh = useCallback(async () => {
     const start = ++revision.current;
-    const known = new Set(currentJobs.current.map((job) => job.id));
+    const previousJobs = currentJobs.current;
     try {
       const [status, configs, list] = await Promise.all([
         api<System>("system"),
         api<Profiles>("profiles"),
-        api<Job[]>(`jobs?limit=${pageSize + 1}&compact=true`),
+        conditionalGet<Job[]>(`jobs?limit=${pageSize + 1}&compact=true`, listTag.current),
       ]);
+      if (revision.current !== start) return;
       setSystem(status);
       setProfiles(configs);
-      if (revision.current === start) setHistory((prev) => refreshHistory(prev, list, known));
+      if (list) {
+        const known = new Set(previousJobs.map((job) => job.id));
+        listTag.current = list.tag;
+        setHistory((prev) => refreshHistory(prev, list.data, known));
+      }
     } catch (e) {
-      error(e);
+      if (revision.current === start) error(e);
     }
   }, [error]);
   useEffect(() => {

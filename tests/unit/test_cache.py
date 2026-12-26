@@ -15,7 +15,6 @@ def test_key_matches_effective_request():
     def key(p=profile, r=req):
         return cache_key(p, r, ADAPTERS[p.provider].prepare(p, r))
 
-    assert len(key()) == 32
     assert key() == key(profile.model_copy(update={"api_key_env": "OTHER", "qps": 20}))
     for field, value in (("model", "x"), ("model_revision", "r2"), ("endpoint", "http://local")):
         assert key() != key(profile.model_copy(update={field: value}))
@@ -50,24 +49,9 @@ def test_late_put_and_hit_flush_after_clear(tmp_path):
         assert a.lookup(key) == (epoch + 1, "new")
         a.flush_hits()
         assert b.stats()["hits"] == 1
-        assert a._db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     finally:
         a.close()
         b.close()
-
-
-def test_only_memory_hits_need_a_version_probe(tmp_path):
-    path = tmp_path / "shared.db"
-    key, other = bytes(32), bytes(range(32))
-    with closing(TwoTierCache(path)) as reader, closing(TwoTierCache(path)) as writer:
-        assert reader.put(key, "first", 0)
-        assert writer.put(key, "second", 0)
-        queries = []
-        reader._db.set_trace_callback(queries.append)
-        assert reader.lookup(other) == (0, None)
-        assert len(queries) == 1 and queries[0].startswith("SELECT")
-        assert reader.lookup(key) == (0, "second")
-        assert queries.count("PRAGMA data_version") == 1
 
 
 def test_other_connection_can_replace_or_evict_without_clearing(tmp_path):

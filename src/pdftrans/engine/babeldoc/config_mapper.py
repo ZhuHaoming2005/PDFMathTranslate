@@ -11,7 +11,7 @@ from pdftrans.translators.types import TranslationError
 
 from .bridge import BabelDOCTranslatorBridge
 from .compatibility.accepted import AcceptedBatches
-from .compatibility.native import supports_captures, tracked_config
+from .compatibility.native import capture_config, supports_captures, tracked_config
 from .rich_text.hints import StyleHints
 from .rich_text.layout import AlignedLayout
 
@@ -66,7 +66,7 @@ def make_config(
         if options.pages_per_part
         else None
     )
-    config_type = TranslationConfig
+    config_type = capture_config() if capture else TranslationConfig
     if split and capture and accepted is not None and (main.pipeline.adapter.llm or accepted.terms):
         config_type = tracked_config()
     return config_type(

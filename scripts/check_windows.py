@@ -1,5 +1,6 @@
 """Native smoke test for the unpacked, hidden Windows server and its spawned PDF helpers."""
 
+import argparse
 import contextlib
 import json
 import os
@@ -32,7 +33,18 @@ def console_processes(parent: psutil.Process) -> set[str]:
     return found
 
 
-def check(package: Path):
+def check_reader_assets(http: httpx.Client, runtime: Path) -> None:
+    assert http.get("/").status_code == 200
+    assets = runtime / "Lib/site-packages/pdftrans/server/static/assets"
+    workers = list(assets.glob("pdf.worker*.mjs"))
+    assert workers, "Missing PDF.js worker"
+    for worker in workers:
+        response = http.get(f"/assets/{worker.name}", headers={"Range": "bytes=0-15"})
+        assert response.status_code == 206 and len(response.content) == 16
+        assert response.headers["content-type"].split(";")[0] == "text/javascript"
+
+
+def check(package: Path, *, browser: bool = False):
     if sys.platform != "win32":
         raise SystemExit("Run this test on Windows x64")
     with tempfile.TemporaryDirectory() as tmp, mock_service(fixture_scenario()) as url:
@@ -60,7 +72,15 @@ def check(package: Path):
             f'[profiles.test]\nmodel="test"\nendpoint="{url}"\n',
             encoding="utf-8",
         )
-        env = dict(os.environ, PDFTRANS_CONFIG=str(profile), PDFTRANS_NO_BROWSER="1")
+        # A config file alone does not isolate job history, the cache or the stop signal.
+        local = folder / "local"
+        env = dict(
+            os.environ,
+            PDFTRANS_CONFIG=str(profile),
+            PDFTRANS_NO_BROWSER="1",
+            WIN_PD_OVERRIDE_LOCAL_APPDATA=str(local),
+            WIN_PD_OVERRIDE_APPDATA=str(folder / "roaming"),
+        )
         console_children = set()
         process = subprocess.Popen([start], cwd=folder, env=env)
         try:
@@ -79,7 +99,8 @@ def check(package: Path):
                     time.sleep(0.25)
                 else:
                     raise TimeoutError("Hidden server never became ready")
-                assert http.get("/").status_code == 200
+                assert (local / "pdftrans/workspace/state.db").is_file()
+                check_reader_assets(http, runtime)
                 for name in ("academic.pdf", "styles.pdf"):
                     with (directory / "tests/fixtures" / name).open("rb") as file:
                         job = (
@@ -106,6 +127,13 @@ def check(package: Path):
                         else:
                             assert len(doc) == 3 and "译文" in doc[0].get_text()
                 assert not console_children, console_children
+                if browser:
+                    subprocess.run(
+                        ["node", ROOT / "web/e2e/portable.mjs", f"http://127.0.0.1:{port}"],
+                        cwd=folder,
+                        timeout=90,
+                        check=True,
+                    )
         finally:
             subprocess.run(
                 [stop],
@@ -123,4 +151,7 @@ def check(package: Path):
 
 
 if __name__ == "__main__":
-    check(ROOT / "dist" / f"pdftrans-{version('pdftrans')}-win-x64.zip")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browser", action="store_true", help="Also render both panes in Chromium")
+    args = parser.parse_args()
+    check(ROOT / "dist" / f"pdftrans-{version('pdftrans')}-win-x64.zip", browser=args.browser)

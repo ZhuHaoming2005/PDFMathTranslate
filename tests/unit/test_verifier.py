@@ -1,5 +1,4 @@
 import json
-from itertools import product
 
 import pytest
 
@@ -8,23 +7,53 @@ from pdftrans.engine.babeldoc.compatibility.captures import zstd
 from pdftrans.engine.babeldoc.verifier import adjudicate, page_mapping, summarize
 
 
+def test_changed_quantities_locate_paragraphs_and_block_only_strict_output(tmp_path):
+    def source_run(text):
+        glyph = {"payload": {"SourceGlyph": {"decode": {"Decoded": {"text": text}}}}}
+        return {"StyledSourceText": {"value": {"style": 0, "characters": [glyph]}}}
+
+    paragraphs = [
+        {
+            "id": i,
+            "translation_outcome": {"Translated": {}},
+            "source_content": [source_run(source)],
+            "content": [{"TranslatedText": {"value": {"unicode": target}}}],
+        }
+        for i, source, target in [(3, "128 samples", "182 个样本"), (8, "24 seconds", "42 秒")]
+    ]
+    file = tmp_path / "doc/part-0000/translation.json.zst"
+    file.parent.mkdir(parents=True)
+    data = {"pages": [{"page_number": 0, "paragraphs": paragraphs}]}
+    file.write_bytes(zstd.compress(json.dumps(data).encode()))
+    summary = summarize(tmp_path)
+    assert summary.number_issues == ["0:1:3", "0:1:8"]
+    for strict, expected in [(True, "number_changed"), (False, None)]:
+        warnings, error = adjudicate(summary, strict, None)
+        assert error == expected
+        assert [(w.code, w.paragraphs) for w in warnings] == [
+            ("number_changed", summary.number_issues)
+        ]
+
+
 @pytest.mark.parametrize(
-    ("layout", "selected", "first", "kind"),
-    list(product(["side_by_side", "alternating"], [True, False], [True, False], ["mono", "dual"])),
+    ("kind", "layout", "first", "selected", "sources", "pages", "side"),
+    [
+        ("mono", "alternating", True, False, [1, 2, 3, 4, 5], [1, 2, 3, 4, 5], "full"),
+        ("mono", "side_by_side", False, True, [1, 4], [1, 2], "full"),
+        ("dual", "side_by_side", False, False, [1, 2, 3, 4, 5], [1, 2, 3, 4, 5], "right"),
+        ("dual", "side_by_side", True, True, [1, 4], [1, 2], "left"),
+        ("dual", "alternating", False, True, [1, 4], [2, 4], "full"),
+        ("dual", "alternating", True, False, [1, 2, 3, 4, 5], [1, 3, 5, 7, 9], "full"),
+    ],
 )
-def test_mapping(layout, selected, first, kind):
+def test_mapping(kind, layout, first, selected, sources, pages, side):
     options = JobOptions(
-        pages="2,4", only_selected=selected, dual_layout=layout, translation_first=first
+        pages="1,4", only_selected=selected, dual_layout=layout, translation_first=first
     )
     result = page_mapping(options, 5, kind)
-    assert [m.source_page for m in result] == ([2, 4] if selected else [1, 2, 3, 4, 5])
-    for index, entry in enumerate(result, 1):
-        assert entry.artifact_page == (
-            index * 2 - int(first) if layout == "alternating" and kind == "dual" else index
-        )
-        assert entry.side == (
-            "full" if kind == "mono" or layout == "alternating" else "left" if first else "right"
-        )
+    assert [m.source_page for m in result] == sources
+    assert [m.artifact_page for m in result] == pages
+    assert {m.side for m in result} == {side}
 
 
 def test_proof_required_even_when_received_finish(tmp_path):
@@ -237,62 +266,132 @@ def test_rotated_pages_are_verified_in_display_coordinates(rotation, left, right
 
 
 @pytest.mark.parametrize(
-    ("kind", "layout", "first"),
-    [("mono", "side_by_side", False)]
-    + [
-        ("dual", layout, first)
-        for layout, first in product(["side_by_side", "alternating"], [True, False])
-    ],
+    "variant", ["line", "folio", "invisible", "transparent", "white", "covered", "inverse"]
 )
-def test_original_text_or_a_drawing_cannot_hide_a_blank_translation(tmp_path, kind, layout, first):
-    from types import SimpleNamespace
-
+def test_target_contrast_ignores_the_visible_source_pane(variant):
     import pymupdf
 
-    from pdftrans.config.models import ProviderProfile
-    from pdftrans.engine.babeldoc.rich_text.styles import StylePlan
-    from pdftrans.engine.babeldoc.selection import PageSelection
-    from pdftrans.engine.babeldoc.verifier import verify_artifacts
-    from pdftrans.engine.models import AttemptPaths, Execution
+    from pdftrans.engine.babeldoc.visibility import verify_target
     from pdftrans.translators.types import TranslationError
 
-    source = tmp_path / "input.pdf"
-    paths = AttemptPaths(tmp_path / "work", tmp_path / "captures", tmp_path / "staging")
-    paths.create()
     with pymupdf.open() as pdf:
-        pdf.new_page(width=240, height=120).insert_text((10, 30), "Original")
-        pdf.save(source)
-    output = paths.staging / "result.pdf"
-    with pymupdf.open() as pdf:
-        for i in range(2 if kind == "dual" and layout == "alternating" else 1):
-            width = 480 if kind == "dual" and layout == "side_by_side" else 240
-            page = pdf.new_page(width=width, height=120)
-            page.draw_line((5, 5), (width - 5, 5))
-            if width == 480 or (kind == "dual" and i == int(first)):
-                page.insert_text((250 if first and width == 480 else 10, 30), "Original")
-        pdf.save(output)
-    plan = StylePlan()
-    page = {
-        "fonts": [],
-        "styles": [{"font_key": "F", "graphic_state": 0}],
-        "paragraphs": [
-            {
-                "id": 0,
-                "translation_outcome": {"Translated": {}},
-                "source_content": [{"StyledSourceText": {"style": 0, "text": "Original"}}],
-                "content": [{"TranslatedText": {"value": {"style": 0, "unicode": "Translated"}}}],
-            }
-        ],
+        page = pdf.new_page(width=480, height=120)
+        page.insert_text((10, 30), "Original")
+        page.draw_line((245, 5), (475, 5))
+        box = (248, 10, 340, 45)
+        if variant == "folio":
+            page.insert_text((250, 112), "1")
+        elif variant != "line":
+            if variant == "inverse":
+                page.draw_rect(box, fill=(0, 0, 0))
+            page.insert_text(
+                (250, 30),
+                "Translated",
+                color=(1, 1, 1) if variant in {"white", "inverse"} else (0, 0, 0),
+                render_mode=3 if variant == "invisible" else 0,
+                fill_opacity=0 if variant == "transparent" else 1,
+            )
+            if variant == "covered":
+                page.draw_rect(box, color=None, fill=(1, 1, 1))
+        if variant == "inverse":
+            assert verify_target(page, "right", ("translat",))
+        else:
+            with pytest.raises(TranslationError, match="blank_artifact_page"):
+                verify_target(page, "right", ("translat",))
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_visible_but_unrelated_text_is_not_verified(tmp_path, strict):
+    import pymupdf
+
+    from pdftrans.engine.babeldoc.rich_text.styles import StylePlan
+    from pdftrans.engine.babeldoc.selection import PageSelection
+    from pdftrans.engine.babeldoc.verifier import _verify_pdf
+    from pdftrans.translators.types import TranslationError
+
+    styles = StylePlan(rich_text=False)
+    paragraph = {
+        "translation_outcome": {"Translated": {}},
+        "source_content": [{"StyledSourceText": {"text": "Source"}}],
+        "content": [{"TranslatedText": {"value": {"unicode": "Translated words"}}}],
     }
-    plan.observe({"graphic_states": [None]}, page, 1, 0)
-    options = JobOptions(output=kind, dual_layout=layout, translation_first=first)
-    profile = ProviderProfile(preset="ollama")
-    job = Execution(source, None, paths, options, profile, profile)
-    result = SimpleNamespace(
-        mono_pdf_path=output, dual_pdf_path=output, auto_extracted_glossary_path=None
-    )
-    with pytest.raises(TranslationError, match="blank_artifact_page"):
-        verify_artifacts(job, result, [], PageSelection.plan(options, 1), lambda: None, plan)
+    styles.observe({}, {"paragraphs": [paragraph]}, 1, 0)
+    opts = JobOptions(strict=strict, output="mono")
+    path = tmp_path / "result.pdf"
+    with pymupdf.open() as source, pymupdf.open() as out:
+        source.new_page().insert_text((40, 60), "Source")
+        out.new_page().insert_text((40, 60), "Source" if strict else "Only a running header")
+        out.save(path)
+        warnings = []
+        args = (
+            source,
+            path,
+            "mono",
+            opts,
+            PageSelection.plan(opts, 1),
+            warnings,
+            lambda: None,
+            styles,
+        )
+        if strict:
+            with pytest.raises(TranslationError, match="verification_unavailable"):
+                _verify_pdf(*args)
+        else:
+            _verify_pdf(*args)
+        assert [(w.code, w.pages) for w in warnings] == [("artifact_unverified", [1])]
+
+
+def test_target_text_can_be_painted_in_interleaved_rows():
+    import pymupdf
+
+    from pdftrans.engine.babeldoc.visibility import verify_target
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=240, height=160)
+        for col, (top, bottom) in enumerate(zip("Translated", "Second row", strict=True)):
+            page.insert_text((20 + 13 * col, 35), top)
+            page.insert_text((20 + 13 * col, 85), bottom)
+        assert verify_target(page, "full", ("translat",))
+
+
+@pytest.mark.parametrize("masked", ["first", "last", None])
+def test_visible_sample_must_cover_all_its_font_runs(masked):
+    import pymupdf
+
+    from pdftrans.engine.babeldoc.visibility import verify_target
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=240, height=160)
+        for name, x, text in (("first", 10, "Tran"), ("last", 50, "slated")):
+            page.insert_text((x, 30), text, color=(1, 1, 1) if name == masked else (0, 0, 0))
+        assert verify_target(page, "full", ("translat",)) is (masked is None)
+
+
+def test_unchecked_duplicates_are_uncertain_instead_of_blank():
+    import pymupdf
+
+    from pdftrans.engine.babeldoc.visibility import verify_target
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for i in range(4):
+            page.insert_text((10, 32 + 20 * i), "Translated", color=(1, 1, 1))
+        page.insert_text((10, 130), "Translated")
+        assert not verify_target(page, "full", ("translat",))
+
+
+def test_visible_second_match_after_masked_text_is_valid():
+    import pymupdf
+
+    from pdftrans.engine.babeldoc.visibility import verify_target
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=240, height=160)
+        page.insert_text((10, 32), "Translated", color=(1, 1, 1))
+        page.insert_text((10, 84), "Translated")
+        assert verify_target(page, "full", ("translat",))
+        page.set_rotation(90)
+        assert verify_target(page, "right", ("translat",))
 
 
 @pytest.mark.parametrize(
@@ -333,3 +432,110 @@ def test_unknown_native_version_rejected_before_using_private_hooks(monkeypatch)
     monkeypatch.setattr(native, "version", lambda package: "0.9.0")
     with pytest.raises(TranslationError, match="unsupported_engine_version"):
         native.supports_captures()
+
+
+@pytest.mark.parametrize(
+    ("kind", "layout", "first", "wide_page"),
+    [
+        ("mono", "side_by_side", False, 1),
+        ("dual", "side_by_side", False, 1),
+        ("dual", "side_by_side", True, 2),
+        ("dual", "alternating", True, 2),
+        ("dual", "alternating", False, 1),
+    ],
+)
+def test_bad_geometry_does_not_mask_missing_text(tmp_path, kind, layout, first, wide_page):
+    from types import SimpleNamespace
+
+    import pymupdf
+
+    from pdftrans.config.models import ProviderProfile
+    from pdftrans.engine.babeldoc.rich_text.styles import StylePlan
+    from pdftrans.engine.babeldoc.selection import PageSelection
+    from pdftrans.engine.babeldoc.verifier import verify_artifacts
+    from pdftrans.engine.models import AttemptPaths, Execution
+    from pdftrans.translators.types import TranslationError
+
+    source = tmp_path / "input.pdf"
+    paths = AttemptPaths(tmp_path / "work", tmp_path / "captures", tmp_path / "staging")
+    paths.create()
+    output = paths.staging / "result.pdf"
+    options = JobOptions(strict=True, output=kind, dual_layout=layout, translation_first=first)
+    side_by_side = kind == "dual" and layout == "side_by_side"
+    with pymupdf.open() as doc, pymupdf.open() as saved:
+        for number in (1, 2):
+            original = f"Original {number}"
+            translated = "Translated" if number == 1 else ""
+            doc.new_page(width=240, height=120).insert_text((12, 30), original)
+            texts = [translated]
+            if kind == "dual":
+                texts.insert(int(first), original)
+            width = (480 if side_by_side else 240) + 4 * (number == wide_page)
+            for index, text in enumerate(texts):
+                if not index or not side_by_side:
+                    page = saved.new_page(width=width, height=120)
+                    page.draw_line((5, 5), (width - 5, 5))
+                if text:
+                    page.insert_text((12 + (240 * index if side_by_side else 0), 30), text)
+        doc.save(source)
+        saved.save(output)
+    profile = ProviderProfile(preset="ollama")
+    job = Execution(source, None, paths, options, profile, profile)
+    result = SimpleNamespace(
+        mono_pdf_path=output, dual_pdf_path=output, auto_extracted_glossary_path=None
+    )
+    styles = StylePlan()
+    styles.samples = {1: ("translat",), 2: ("translat",)}
+    with pytest.raises(
+        TranslationError, match="blank_artifact_page|verification_unavailable"
+    ) as raised:
+        verify_artifacts(job, result, [], PageSelection.plan(options, 2), lambda: None, styles)
+    if not side_by_side or wide_page == 1:
+        assert raised.value.code == "blank_artifact_page"
+    else:
+        assert raised.value.code == "verification_unavailable"
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("needs_text", [True, False])
+def test_uncertain_target_pane_reports_only_expected_text_pages(tmp_path, strict, needs_text):
+    import pymupdf
+
+    from pdftrans.engine.babeldoc.rich_text.styles import StylePlan
+    from pdftrans.engine.babeldoc.selection import PageSelection
+    from pdftrans.engine.babeldoc.verifier import _verify_pdf
+    from pdftrans.translators.types import TranslationError
+
+    path = tmp_path / "dual.pdf"
+    options = JobOptions(strict=strict, output="dual", translation_first=False)
+    with pymupdf.open() as source, pymupdf.open() as output:
+        source.new_page(width=200, height=150).insert_text((20, 55), "Source")
+        page = output.new_page(width=410, height=150)
+        page.insert_text((20, 55), "Source")
+        page.insert_text((230, 55), "Target")
+        output.save(path)
+        styles = StylePlan()
+        if needs_text:
+            styles.samples[1] = ("target",)
+        warnings = []
+        args = (
+            source,
+            path,
+            "dual",
+            options,
+            PageSelection.plan(options, 1),
+            warnings,
+            lambda: None,
+            styles,
+        )
+        if strict and needs_text:
+            with pytest.raises(TranslationError, match="verification_unavailable"):
+                _verify_pdf(*args)
+        else:
+            artifact, mapping = _verify_pdf(*args)
+            assert artifact.pages == 1 and not mapping
+        issues = [(w.code, w.detail) for w in warnings]
+        expected = [("mapping_unavailable", "dual")]
+        if needs_text:
+            expected.append(("artifact_unverified", "dual: 1"))
+        assert issues == expected

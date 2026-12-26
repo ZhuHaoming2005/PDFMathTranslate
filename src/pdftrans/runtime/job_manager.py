@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import logging
 import re
 import shutil
@@ -17,7 +19,7 @@ from pdftrans.config.models import JobOptions, ProviderProfile
 from pdftrans.config.store import ProfileManager
 from pdftrans.engine.models import TERMINAL, Execution, JobWarning, Result, Status
 from pdftrans.storage.inputs import save_inputs, valid_inputs
-from pdftrans.storage.state_db import Conflict, Job, StateDB
+from pdftrans.storage.state_db import Conflict, Job, JobInfo, StateDB
 from pdftrans.storage.workspace import WorkspaceStore, remove_attempt
 from pdftrans.translators.types import UsageBreakdown
 
@@ -34,10 +36,16 @@ class Expired(Exception):
 type ProfileSnapshot = dict[str, dict[str, str | None]]
 
 
+def _profile_revision(job_id: str, profiles: ProfileSnapshot) -> str:
+    data = json.dumps([job_id, profiles], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
 class ProfileChanged(Conflict):
-    def __init__(self, previous: ProfileSnapshot, current: ProfileSnapshot):
-        self.previous = previous
+    def __init__(self, source: Job, current: ProfileSnapshot):
+        self.previous = source.profiles
         self.current = current
+        self.revision = _profile_revision(source.id, current)
         super().__init__("profile_changed")
 
 
@@ -45,10 +53,21 @@ class WorkerUnavailable(Exception):
     """No valid acknowledgement arrived from the worker."""
 
 
+def _request_settings(profile: ProviderProfile) -> dict[str, str | None]:
+    # Bind generation and context settings to the job, not to the translation
+    # cache key. Credentials, live quotas and transport remain operational.
+    options = profile.options.model_dump(exclude={"http2"}, exclude_none=True)
+    return {
+        **profile.identity(),
+        "preset": profile.preset,
+        **{k: str(v) for k, v in options.items()},
+    }
+
+
 def _snapshot(options: JobOptions, main: ProviderProfile, term: ProviderProfile) -> ProfileSnapshot:
-    profiles = {"main": main.identity()}
+    profiles = {"main": _request_settings(main)}
     if options.extract_terms:
-        profiles["term"] = term.identity()
+        profiles["term"] = _request_settings(term)
     return profiles
 
 
@@ -56,6 +75,19 @@ def _retry_digest(job_id: str) -> str:
     # A retry references an immutable upload and options. Prefix the source ID
     # to distinguish this operation from an upload's hexadecimal content digest.
     return f"retry:{job_id}"
+
+
+def _review_retry(
+    source: Job, current: ProfileSnapshot, confirmed: bool, revision: str | None
+) -> list[JobWarning]:
+    changed = source.profiles != current
+    if confirmed:
+        # Even reverting to the original config invalidates an open dialog.
+        if revision != _profile_revision(source.id, current):
+            raise ProfileChanged(source, current)
+    elif changed or revision is not None:
+        raise ProfileChanged(source, current)
+    return [JobWarning(code="profile_changed")] if changed else []
 
 
 class JobManager:
@@ -158,15 +190,16 @@ class JobManager:
         key: str | None = None,
         retry_source: Job | None = None,
         confirm_change: bool = False,
+        expected_profile_revision: str | None = None,
     ) -> Job:
         config = self.profiles.config
         main, term = config.resolve(options)
         profiles = _snapshot(options, main, term)
-        warnings = []
-        if retry_source and retry_source.profiles != profiles:
-            if not confirm_change:
-                raise ProfileChanged(retry_source.profiles, profiles)
-            warnings.append(JobWarning(code="profile_changed"))
+        warnings = (
+            _review_retry(retry_source, profiles, confirm_change, expected_profile_revision)
+            if retry_source
+            else []
+        )
         if key is not None and (not key.strip() or len(key) > 200):
             raise ValueError("invalid_idempotency_key")
         if batch_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", batch_id):
@@ -197,7 +230,17 @@ class JobManager:
                 existing = self.db.by_key(scope, key, digest)
                 if existing:
                     return existing
-                self.db.insert(job, scope, key, digest)
+                # Keep profile edits out of the retry commit, not the file copy.
+                with (
+                    self.profiles.locked_config()
+                    if retry_source
+                    else contextlib.nullcontext(config) as latest
+                ):
+                    if retry_source and latest is not config:
+                        current = _snapshot(options, *latest.resolve(options))
+                        if current != profiles:
+                            raise ProfileChanged(retry_source, current)
+                    self.db.insert(job, scope, key, digest)
                 committed = True
                 self._wake.set()
                 self.events.publish(job_id)
@@ -224,6 +267,7 @@ class JobManager:
         job_id: str,
         *,
         confirm_change: bool = False,
+        expected_profile_revision: str | None = None,
         scope: str = "local",
         key: str | None = None,
     ) -> Job:
@@ -257,13 +301,14 @@ class JobManager:
                     key=key,
                     retry_source=job,
                     confirm_change=confirm_change,
+                    expected_profile_revision=expected_profile_revision,
                 )
         except FileNotFoundError as exc:
             raise Expired from exc
         finally:
             self.workspace.release(job_id, 0)
 
-    def _expired(self, job: Job) -> bool:
+    def _expired(self, job: JobInfo) -> bool:
         return job.expired or (
             job.expires_at is not None
             and job.expires_at <= time.time()
@@ -281,10 +326,10 @@ class JobManager:
     def download(self, job_id: str, kind: str) -> Path:
         return self.lease_artifact(job_id, kind)[1]
 
-    def lease_artifact(self, job_id: str, kind: str) -> tuple[Job, Path]:
+    def lease_artifact(self, job_id: str, kind: str) -> tuple[JobInfo, Path]:
         """Validate the snapshot and lease its file under the publication lock."""
         with self._lock:
-            job = self.db.get(job_id)
+            job = self.db.file_info(job_id)
             if self._expired(job):
                 raise Expired
             if job.status != "completed" or job.artifacts_missing or not job.manifest:

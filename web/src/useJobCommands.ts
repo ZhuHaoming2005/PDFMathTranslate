@@ -19,15 +19,23 @@ export function useJobCommands(
     const route = `jobs/${jobId}/retry`;
     const key = keys.current.get(jobId) ?? id();
     keys.current.set(jobId, key);
-    try {
-      return await api<Job>(route, "POST", undefined, key);
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.message !== "profile_changed") throw e;
-      const { previous, current } = e.body;
-      if (
-        await confirm(`${t("confirmRetry")}\n${JSON.stringify(previous)}\n→ ${JSON.stringify(current)}`)
-      )
-        return api<Job>(route + "?confirm_change=true", "POST", undefined, key);
+    let query = "";
+    for (;;) {
+      try {
+        return await api<Job>(route + query, "POST", undefined, key);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.message !== "profile_changed") throw e;
+        const { previous, current, profile_revision } = e.body;
+        if (!profile_revision) throw e;
+        const changes = JSON.stringify(previous) + "\n→ " + JSON.stringify(current);
+        if (!(await confirm(t("confirmRetry") + "\n" + changes))) return;
+        query =
+          "?" +
+          new URLSearchParams({
+            confirm_change: "true",
+            expected_profile_revision: profile_revision,
+          });
+      }
     }
   }
 
@@ -62,5 +70,5 @@ export function useJobCommands(
     }
   }
 
-  return { pending, command, remove };
+  return { pending, command, remove, accept };
 }

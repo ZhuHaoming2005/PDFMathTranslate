@@ -62,7 +62,8 @@ Available presets are `openai`, `deepseek`, `dashscope`, `gemini`, `siliconflow`
 - `compact_json = true` removes whitespace outside strings in LLM batch arrays and fixed JSON examples. It preserves source whitespace, escapes, terms, examples, row IDs, layout categories, formulas and style markers. It defaults to off and works independently of `json_mode`. See [token usage](tokens.md).
 - Change `model_revision` when a provider updates a model under the same name. This changes the cache key.
 - `qps`, `concurrency` and `timeout_sec` default to 4, 4 and 60. `retry_limit = 2` allows two additional attempts within the `retry_budget_sec = 180` window. `options.http2` defaults to true. HTTP/1.1 also works.
-- `options.context_tokens` applies to outgoing requests. pdfTrans checks the engine's paragraph token count and the UTF-8 byte length of the prompt. The byte check is an approximation. Lowering the limit alone leaves verified cache hits available.
+- `options.context_tokens` applies after cache lookup. It limits the prepared text, including prompts, examples, terms and inline markup. The engine's paragraph token count must fit too. Chat requests reserve 8 tokens for framing plus the `max_tokens` value in the final request. The Anthropic adapter sends 4,096 by default. Adapters that omit this field, including Qwen MT, reserve only the framing tokens. Provider defaults and hidden reasoning can still use additional tokens.
+- The local check uses the verified offline `o200k_base` vocabulary. Without it, variable text is bounded by its UTF-8 byte length, with a 40-token allowance for the fixed English instructions. A different provider tokenizer or template may give a different count. Local estimates never enter billed usage. Oversized batches can fall back to individual paragraphs. An oversized individual request reports `context_length` without being sent. Lower limits still allow verified cache hits.
 - To share a quota across profiles, give them the same `quota_group`. The default group uses the base URL and credential variable name. The most restrictive active QPS and concurrency limits apply. Request spacing and HTTP 429 backoff cover the entire group, including profile tests. Separate CLI processes have independent quotas.
 - Automatic term extraction requires an OpenAI-compatible, Azure OpenAI or Anthropic profile. Select a separate one with `--term-profile`. For manual glossaries, follow the header in [terms.csv](../tests/fixtures/terms.csv) and save as UTF-8 CSV.
 
@@ -86,9 +87,13 @@ The default target is 512 MiB of logical data. Indexes, free pages and the write
 | Mode | Behavior |
 | --- | --- |
 | `off` | Keep the existing text layer and warn about unprocessed scans. A scan-only document without usable text cannot be translated. |
-| `auto` (default) | Check selected textless pages for an image covering at least 70% of the page. |
+| `auto` (default) | Recognize selected pages with at least 70% image coverage and no text other than a possible margin page number. |
 | `on` | Also force the engine's OCR layout mode, which disables rich-text translation. |
 
-PyMuPDF uses local Tesseract data to add an invisible text layer to a working copy of image-only pages. The original stays unchanged. Tiled scans, skewed pages and images with a small amount of existing text may need separate OCR preprocessing.
+PyMuPDF uses local Tesseract data to add an invisible text layer to a working copy. The original stays unchanged. Image bounds are clipped to the page. Multiple tiles are measured together on a 128 × 128 grid, counting overlap once. A short numeric page label in the top or bottom 10% of the page is masked only on the recognition copy. If a thin glyph is read as a standalone vertical bar, a higher-contrast pass can replace the OCR layer when the other words agree.
+
+Image-heavy pages with up to 32 characters of other selectable text receive a `sparse_text` warning. They retain their existing text layer. Check those pages and any `untranslated_scans` manually. Photographs, skew, formulas and partial OCR layers can still need separate preprocessing. Strict verification checks translated paragraphs but cannot prove that OCR recognized all text in the image.
+
+When OCR finishes without recognizing any words on a page, non-strict `auto` mode keeps that image and reports its source page in `untranslated_scans` if another selected page has usable text. If all selected pages lack usable text, the job fails with `no_text_layer`. Strict mode and `on` also fail when any requested recognition yields no words. Missing language data, recognition errors and cancellation still stop the job.
 
 Install `eng` for English, `chi_sim` for Simplified Chinese, `chi_tra` for Traditional Chinese or `jpn` for Japanese. See [ocr.py](../src/pdftrans/engine/babeldoc/ocr.py) for other mappings. Missing local data produces `ocr_data_unavailable`. Pages stay on the engine host during OCR.

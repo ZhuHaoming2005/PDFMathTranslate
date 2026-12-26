@@ -138,7 +138,6 @@ def test_ten_documents_one_worker(tmp_path, backend):
             report["jobs"].append(row)
             if target := os.getenv("PDFTRANS_SOAK_REPORT"):
                 Path(target).write_text(json.dumps(report, indent=2) + "\n")
-            print(row, flush=True)
         assert len(report["jobs"]) == 10
 
     finally:
@@ -158,16 +157,13 @@ def test_worker_replacement_and_cancel(tmp_path, backend):
         pid = manager.worker.info["pid"]
         queued = submit(manager)
         assert manager.cancel(queued.id).status == "cancelled"
-        start = time.monotonic()
         assert manager.cancel(first.id).status == "cancelling"
         wait_for(lambda: manager.db.get(first.id).status == "cancelled", 12)
-        killed = time.monotonic()
         assert not psutil.pid_exists(pid)
         assert manager.db.get(first.id).usage.unknown_usage > 0
         scenario.mode = "success"
         scenario.release.set()
         wait_for(lambda: manager.worker.ready and manager.worker.generation == 2)
-        print("cancel", killed - start, "ready", time.monotonic() - killed, flush=True)
         next_job = submit(manager)
         wait_for(lambda: manager.db.get(next_job.id).status in TERMINAL)
         assert manager.db.get(next_job.id).status == "completed"
@@ -194,7 +190,6 @@ def test_cancel_while_waiting_for_permit(tmp_path, backend, mode):
         first = submit(manager)
         wait_for(lambda: manager._usage.main.calls >= 1)
         assert len(scenario.calls) == 1
-        start = time.monotonic()
         manager.cancel(first.id)
         wait_for(lambda: manager.db.get(first.id).status in TERMINAL, 8)
         done = manager.db.get(first.id)
@@ -203,7 +198,6 @@ def test_cancel_while_waiting_for_permit(tmp_path, backend, mode):
         assert not manager.workspace.artifacts(first.id).exists()
         wait_for(lambda: manager.worker.ready and manager.worker.idle)
         check_clean(manager)
-        print(mode, "cancel and ready", round(time.monotonic() - start, 3), flush=True)
 
         # A different account does not inherit the preceding account's Retry-After.
         scenario.mode = "success"
@@ -253,7 +247,6 @@ def test_fail_during_pdf_writer_recovers_process_tree(tmp_path, backend):
                 children = []
             time.sleep(0.01)
         assert children, stages
-        print("crash during", job.stage, "with", len(children), "descendants", flush=True)
         process.kill()
         wait_for(lambda: manager.db.get(first.id).status in TERMINAL)
         result = manager.db.get(first.id)

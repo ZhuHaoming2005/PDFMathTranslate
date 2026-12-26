@@ -46,7 +46,7 @@ def stage_pages(document: dict, part: int, part_size: int) -> dict[int, dict]:
     return indexed
 
 
-def source_text(value: dict) -> str:
+def _decoded(value: dict) -> str:
     """Match the engine's normalization of ligatures, excluding synthetic gaps."""
     parts = []
     for char in value["characters"]:
@@ -55,12 +55,21 @@ def source_text(value: dict) -> str:
             parts.append(decode["Decoded"]["text"])
         elif isinstance(decode, dict) and "FallbackCid" in decode:
             parts.append(f"(cid:{decode['FallbackCid']['cid']})")
-    return "".join(unicodedata.normalize("NFKC", "".join(parts)).split())
+    return unicodedata.normalize("NFKC", "".join(parts))
+
+
+def source_text(value: dict) -> str:
+    return "".join(_decoded(value).split())
 
 
 def _source(run: dict) -> dict:
     value = run["value"]
-    return {"style": value["style"], "text": source_text(value)}
+    decoded = _decoded(value)
+    projected = {"style": value["style"], "text": "".join(decoded.split())}
+    # Preserve separators for numeric comparison without changing glyph offsets.
+    if decoded != projected["text"] and any(c.isdecimal() for c in decoded):
+        projected["spaced"] = decoded
+    return projected
 
 
 # Project only the fields the verifier or style pass uses. Source glyph trees

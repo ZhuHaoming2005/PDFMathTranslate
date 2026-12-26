@@ -287,8 +287,11 @@ def test_deepseek_effective_body(mode, effort):
     + [("openai_compatible", name) for name in sorted(PRESETS)],
 )
 def test_provider_contract(provider, preset, tmp_path, monkeypatch):
+    # Keep the same 100-token input + framing budget for the adapter that
+    # supplies a default output limit even when the profile omits it.
+    budget = 100 + (4096 if provider == "anthropic" else 0)
     profile = fake_profile(
-        provider, preset=preset, options={"region": "local", "context_tokens": 100}
+        provider, preset=preset, options={"region": "local", "context_tokens": budget}
     )
     monkeypatch.setenv("FIXTURE_KEY", "example:fake" if provider == "tencent_mt" else "fake")
     path, auth, prefix, body = CASES[provider]

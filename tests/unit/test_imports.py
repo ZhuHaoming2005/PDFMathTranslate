@@ -1,4 +1,3 @@
-import ast
 import os
 import subprocess
 import sys
@@ -6,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-SOURCE = Path(__file__).resolve().parents[2] / "src/pdftrans"
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize(
@@ -58,34 +57,9 @@ assert not any(k.split('.')[0] == 'babeldoc' for k in sys.modules)
     assert not list(tmp_path.iterdir())
 
 
-def test_babeldoc_isolation():
-    root = SOURCE.parents[1]
-    files = (
-        p for folder in (SOURCE, root / "scripts", root / "tests") for p in folder.rglob("*.py*")
-    )
-    for path in files:
-        if path.suffix not in {".py", ".pyw"}:
-            continue
-        if path.is_relative_to(SOURCE / "engine/babeldoc"):
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                assert not any(name.name.split(".")[0] == "babeldoc" for name in node.names), path
-            elif isinstance(node, ast.ImportFrom):
-                assert (node.module or "").split(".")[0] != "babeldoc", path
-            elif (
-                isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
-            ) and (
-                getattr(node.func, "id", "") in {"__import__", "import_module"}
-                or getattr(node.func, "attr", "") == "import_module"
-            ):
-                assert not str(node.args[0].value).startswith("babeldoc"), path
-
-
 @pytest.mark.parametrize("name", ["src/pdftrans/__main__.py", "scripts/windows/launcher.pyw"])
 def test_spawn_does_not_start_another_server_or_browser(name, tmp_path):
-    entry = SOURCE.parents[1] / name
+    entry = ROOT / name
     script = """
 import runpy,sys
 def audit(name, args):

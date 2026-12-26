@@ -129,7 +129,14 @@ function Sheet({
         transform: target.side === "right" ? [1, 0, 0, 1, -viewport.width / 2, 0] : undefined,
       });
       await render.promise;
-      if (active) canvas.dataset.rendered = "true";
+      render = undefined;
+      if (active) {
+        // The canvas now owns the pixels. Release page-local decoded bitmaps
+        // and draw commands even while adjacent canvases remain on screen.
+        sheet.cleanup();
+        sheet = undefined;
+        canvas.dataset.rendered = "true";
+      }
     }
     draw().catch(() => {
       if (active) setFailed(true);
@@ -154,6 +161,7 @@ type Position = { position: number; count: number };
 type Move = (position: number, synced?: boolean) => void;
 interface PaneProps {
   url: string;
+  lowBandwidth: boolean;
   bytes?: number;
   pages?: PageTarget[];
   zoom: number;
@@ -164,7 +172,18 @@ interface PaneProps {
   label: string;
 }
 
-function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, loaded, label }: PaneProps) {
+function Pane({
+  url,
+  bytes,
+  lowBandwidth,
+  pages,
+  zoom,
+  initialPage,
+  scroller,
+  onPosition,
+  loaded,
+  label,
+}: PaneProps) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [useNative, setUseNative] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -206,14 +225,18 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, load
       withCredentials: true,
       disableAutoFetch: true,
       disableStream: true,
-      rangeChunkSize: 32 * 1024,
+      // Avoid extra range requests on small files and after a transport fallback.
+      rangeChunkSize: (range && lowBandwidth ? 16 : 32) * 1024,
     });
     loading.promise
       .then(async (doc) => {
-        const first = await doc.getPage(pages?.[0]?.page ?? 1);
+        if (!live) return;
+        // Opening a review link can start far beyond the first source page.
+        const target = pages?.[initialPage - 1];
+        const first = await doc.getPage(target?.page ?? initialPage);
         const box = first.getViewport({ scale: 1 });
         if (live) {
-          setAspect((box.height / box.width) * (pages?.[0] && pages[0].side !== "full" ? 2 : 1));
+          setAspect((box.height / box.width) * (target && target.side !== "full" ? 2 : 1));
           setPdf(doc);
           loaded?.(doc);
         }
@@ -230,7 +253,7 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, load
       range?.abort();
       void loading.destroy().catch(() => {});
     };
-  }, [url, pages, bytes, useNative, loaded]);
+  }, [url, pages, bytes, lowBandwidth, initialPage, useNative, loaded]);
   const count = pdf ? (pages?.length ?? pdf.numPages) : 0;
   const width = Math.max(1, Math.floor((size.width - 32) * zoom));
   const offsets = useMemo(
@@ -313,7 +336,15 @@ function Pane({ url, bytes, pages, zoom, initialPage, scroller, onPosition, load
   );
 }
 
-export default function Reader({ job }: { job: Job }) {
+export default function Reader({
+  job,
+  startPage = 1,
+  lowBandwidth,
+}: {
+  job: Job;
+  startPage?: number;
+  lowBandwidth: boolean;
+}) {
   const { t } = useTranslation();
   const mapped = useMemo(() => mappedViews(job), [job]);
   const choices: View[] = ["source"];
@@ -324,7 +355,7 @@ export default function Reader({ job }: { job: Job }) {
   const [documentPdf, setDocumentPdf] = useState<PDFDocumentProxy>();
   const reader = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
-  const [initialPage, setInitialPage] = useState(1);
+  const [initialPage, setInitialPage] = useState(startPage);
   const [pos, setPos] = useState<Position>({ position: 0, count: 0 });
   const left = useRef<Move>(null);
   const right = useRef<Move>(null);
@@ -489,6 +520,7 @@ export default function Reader({ job }: { job: Job }) {
             <>
               <Pane
                 url={source}
+                lowBandwidth={lowBandwidth}
                 bytes={sourceSize}
                 pages={mapped.original}
                 zoom={zoom}
@@ -500,6 +532,7 @@ export default function Reader({ job }: { job: Job }) {
               <Pane
                 loaded={setDocumentPdf}
                 url={translated}
+                lowBandwidth={lowBandwidth}
                 bytes={fileSize(mapped.kind)}
                 pages={mapped.translated}
                 zoom={zoom}
@@ -513,6 +546,7 @@ export default function Reader({ job }: { job: Job }) {
             <Pane
               loaded={setDocumentPdf}
               url={artifact(job, view, true)}
+              lowBandwidth={lowBandwidth}
               bytes={fileSize(view)}
               zoom={zoom}
               initialPage={initialPage}

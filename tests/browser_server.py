@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +17,35 @@ from pdftrans.server.app import create_app
 from pdftrans.server.deps import Container
 from tests.fixtures.rich_text import fixture_scenario
 from tests.mock_server import mock_service
+
+
+def serve(app, **options):
+    if "--parent-pipe" not in sys.argv:
+        uvicorn.run(app, **options)
+        return
+
+    # The Playwright parent owns stdin. EOF works on Windows too, and lets
+    # Uvicorn unwind both app lifespans before the temporary files disappear.
+    class FixtureServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                print("fixture-ready", flush=True)
+
+    server = FixtureServer(uvicorn.Config(app, **options))
+    # A worker opening the inherited stdin handle on Windows can block on a
+    # pending pipe read. Keep the control channel private to this process.
+    control = os.dup(sys.stdin.fileno())
+    with Path(os.devnull).open("rb") as empty:
+        os.dup2(empty.fileno(), sys.stdin.fileno())
+
+    def stop_on_eof():
+        with os.fdopen(control, "rb") as pipe:
+            pipe.read(1)
+        server.should_exit = True
+
+    threading.Thread(target=stop_on_eof, daemon=True).start()
+    server.run()
 
 
 def main():
@@ -92,7 +122,7 @@ def main():
 
         parent.mount("/tools/pdf", app)
         parent.mount("/team", team)
-        uvicorn.run(
+        serve(
             parent,
             host="127.0.0.1",
             port=int(os.getenv("PDFTRANS_TEST_PORT", "7798")),

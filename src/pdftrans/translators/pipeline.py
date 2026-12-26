@@ -20,6 +20,8 @@ from pdftrans.storage.cache import TwoTierCache, cache_key
 
 from .adapters.markup import decode_response
 from .base import ProviderData, http_error
+from .context import fits_context
+from .numbers import number_issue
 from .quota import QuotaManager
 from .registry import ADAPTERS
 from .tracker import JobExecutionTracker
@@ -174,6 +176,8 @@ class TranslationPipeline:
                     on_cached_single(req, key, epoch, hit)
                 return hit
             text = self._send(req, payload, deadline)
+            if number_issue(req.input_parts()[1], text):
+                return text
             try:
                 saved = cache.put(key, text, epoch)
             except (OSError, sqlite3.Error):
@@ -188,11 +192,11 @@ class TranslationPipeline:
         # Only outbound requests use the context window. A verified cached
         # batch must not turn into several paid retries when this limit shrinks.
         limit = profile.options.context_tokens
-        if limit and (
-            req.rate_limit_params.get("paragraph_token_count", 0) > limit
-            or len(req.text.encode()) > limit * 16
-        ):
-            raise TranslationError("context_length")
+        if limit and not fits_context(req, payload, limit):
+            error = TranslationError("context_length")
+            if not req.is_batch:
+                self.tracker.fail(error, term=is_term)
+            raise error
         for attempt in range(profile.retry_limit + 1):
             try:
                 text = self._attempt(req, payload, attempt, deadline)

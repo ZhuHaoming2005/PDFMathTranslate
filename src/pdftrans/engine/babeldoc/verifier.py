@@ -8,12 +8,14 @@ from typing import Any, Literal
 
 from pdftrans.config.models import JobOptions
 from pdftrans.engine.models import Artifact, Execution, JobWarning, PageMapping, ParagraphSummary
+from pdftrans.translators.numbers import number_issue
 from pdftrans.translators.types import TranslationError
-from pdftrans.translators.validation import has_text
 
 from .compatibility.captures import CAPTURE_ERRORS, read_stage, stage_index, stage_pages
+from .links import restore_links
 from .rich_text.styles import StylePlan
 from .selection import PageSelection, restore_pages
+from .visibility import pane_rect, verify_target
 
 
 def _variant(value: object, name: str) -> dict | None:
@@ -44,11 +46,33 @@ def _lost_formula(formulas: object) -> bool:
     return lost
 
 
-def _record(summary: ParagraphSummary, outcome: object, identifier: str):
+def _visible_text(runs: list[dict]) -> str:
+    parts = []
+    for run in runs:
+        if source := run.get("StyledSourceText"):
+            parts.append(source.get("spaced", source["text"]))
+        elif translated := run.get("TranslatedText"):
+            parts.append(translated["value"]["unicode"])
+        else:
+            # Do not count formula or style IDs, or join digits across a formula.
+            parts.append(" ")
+    return "".join(parts)
+
+
+def _record(summary: ParagraphSummary, paragraph: dict, identifier: str):
+    outcome = paragraph.get("translation_outcome")
     translated = _variant(outcome, "Translated")
     if translated is not None:
         if _lost_formula(translated.get("formulas", [])):
             summary.formula_issues.append(identifier)
+        if paragraph.get("source_content") and paragraph.get("content"):
+            issue = number_issue(
+                _visible_text(paragraph["source_content"]), _visible_text(paragraph["content"])
+            )
+            if issue == "number_changed":
+                summary.number_issues.append(identifier)
+            elif issue == "number_review":
+                summary.number_reviews.append(identifier)
         summary.translated += 1
         return
     passthrough = _variant(outcome, "Passthrough")
@@ -89,7 +113,7 @@ def _read_part(
                 summary.unknown += 1
                 continue
             ids.add(key)
-            _record(summary, paragraph.get("translation_outcome"), f"{part}:{number}:{key}")
+            _record(summary, paragraph, f"{part}:{number}:{key}")
         if styles is not None:
             styles.observe(document, page, number, part)
     return set(pages)
@@ -160,12 +184,14 @@ def adjudicate(
             return warnings, warning.code
     unchanged = summary.unchanged_ids if summary.verified and not summary.translated else []
     for code, paragraphs in (
+        ("number_review", summary.number_reviews),
         ("formula_lost", summary.formula_issues),
+        ("number_changed", summary.number_issues),
         ("translation_unchanged", unchanged),
     ):
         if paragraphs:
             warnings.append(JobWarning(code=code, paragraphs=paragraphs))
-            if strict:
+            if strict and code != "number_review":
                 return warnings, code
     return warnings, None
 
@@ -229,19 +255,13 @@ def _restore_bookmarks(source, pdf, mapping: list[PageMapping]):
 def _pane_text(page, side: str) -> str:
     if side == "full":
         return page.get_text()
-    # PageMapping describes displayed halves. MuPDF text clips are specified
-    # in unrotated page coordinates, including on a landscape/portrait swap.
-    clip = page.rect
-    if side == "left":
-        clip.x1 = clip.x0 + clip.width / 2
-    else:
-        clip.x0 += clip.width / 2
-    return page.get_text(clip=clip * page.derotation_matrix)
+    return page.get_text(clip=pane_rect(page, side))
 
 
 def _verify_pages(
     source, pdf, mapping: list[PageMapping], options: JobOptions, check: Callable[[], None]
-) -> bool:
+) -> set[int]:
+    """Return source pages whose geometry or reference pane cannot be trusted."""
     dual = mapping[0].artifact_kind == "dual"
     alternating = dual and options.dual_layout == "alternating"
     if (
@@ -250,7 +270,7 @@ def _verify_pages(
         or pdf.page_count != len(mapping) * (2 if alternating else 1)
     ):
         raise TranslationError("page_count_mismatch")
-    reliable = True
+    uncertain: set[int] = set()
     for item in mapping:
         check()
         original = source[item.source_page - 1]
@@ -261,48 +281,75 @@ def _verify_pages(
             abs(page.rect.width - expected_width) > 1
             or abs(page.rect.height - original.rect.height) > 1
         ):
-            reliable = False
+            uncertain.add(item.source_page)
         if not page.get_contents() and original.get_contents():
             raise TranslationError("blank_artifact_page")
         if dual:
             if alternating:
                 ref = pdf[item.artifact_page - 1 + (1 if options.translation_first else -1)]
                 side = "full"
+                if (
+                    abs(ref.rect.width - width) > 1
+                    or abs(ref.rect.height - original.rect.height) > 1
+                ):
+                    uncertain.add(item.source_page)
             else:
                 ref = page
                 side = "right" if options.translation_first else "left"
             # Comparing the original half detects swaps that page counts alone cannot.
             original_text = "".join(original.get_text().split())[:80]
             if original_text and original_text not in "".join(_pane_text(ref, side).split()):
-                reliable = False
-    return reliable
+                uncertain.add(item.source_page)
+    return uncertain
 
 
 def _apply_layout(
-    source, pdf, mapping: list[PageMapping], styles: StylePlan, check: Callable[[], None]
+    source,
+    pdf,
+    mapping: list[PageMapping],
+    styles: StylePlan,
+    check: Callable[[], None],
+    uncertain: set[int],
 ):
-    _restore_bookmarks(source, pdf, mapping)
+    if not uncertain:
+        _restore_bookmarks(source, pdf, mapping)
     if not styles.pages:
         return
     fonts = styles.fonts.embed(pdf)
     for entry in mapping:
         if emphasis := styles.pages.get(entry.source_page):
             check()
+            if entry.source_page in uncertain:
+                styles.lost.update(emphasis.paragraphs)
+                continue
             page = pdf[entry.artifact_page - 1]
             styles.lost.update(emphasis.apply(page, entry.side, fonts))
 
 
 def _verify_saved_text(
-    pdf, mapping: list[PageMapping], text_pages: set[int], check: Callable[[], None]
-) -> None:
+    pdf,
+    mapping: list[PageMapping],
+    styles: StylePlan,
+    check: Callable[[], None],
+    uncertain: set[int],
+) -> list[int]:
     """A drawing or text on the original half cannot prove a translated page is usable."""
+    unverified: list[int] = []
     for entry in mapping:
-        if entry.source_page not in text_pages:
+        samples = styles.samples.get(entry.source_page)
+        if samples is None:
             continue
         check()
+        ambiguous = entry.artifact_kind == "dual" and entry.source_page in uncertain
+        if ambiguous and entry.side != "full":
+            # A split pane or the reference side may be misplaced. Still test
+            # every independently identifiable page before reporting ambiguity.
+            unverified.append(entry.source_page)
+            continue
         page = pdf[entry.artifact_page - 1]
-        if not has_text(_pane_text(page, entry.side)):
-            raise TranslationError("blank_artifact_page")
+        if not verify_target(page, entry.side, samples) or ambiguous:
+            unverified.append(entry.source_page)
+    return unverified
 
 
 def _stage_pdf(result: Any, kind: str, staging: Path) -> Path:
@@ -310,6 +357,45 @@ def _stage_pdf(result: Any, kind: str, staging: Path) -> Path:
     if not path or Path(path).resolve().parent != staging.resolve() or not Path(path).is_file():
         raise TranslationError("missing_artifact")
     return Path(path).replace(staging / f"{kind}.pdf")
+
+
+def _verify_pdf(
+    source,
+    file: Path,
+    kind: Literal["mono", "dual"],
+    options: JobOptions,
+    selection: PageSelection,
+    warnings: list[JobWarning],
+    check: Callable[[], None],
+    styles: StylePlan,
+) -> tuple[Artifact, list[PageMapping]]:
+    import pymupdf
+
+    mapping = page_mapping(options, source.page_count, kind)
+    if selection.restore:
+        with pymupdf.open(file) as pdf:
+            restore_pages(source, pdf, selection, kind, options, check)
+    with pymupdf.open(file) as pdf:
+        uncertain = _verify_pages(source, pdf, mapping, options, check)
+        if uncertain:
+            warnings.append(
+                JobWarning(code="mapping_unavailable", detail=kind, pages=sorted(uncertain))
+            )
+        _apply_layout(source, pdf, mapping, styles, check, uncertain)
+        if skipped := restore_links(source, pdf, mapping, uncertain, check):
+            warnings.append(JobWarning(code="links_incomplete", detail=kind, pages=skipped))
+        if pdf.is_dirty:
+            pdf.saveIncr()
+    with pymupdf.open(file) as pdf:
+        unverified = _verify_saved_text(pdf, mapping, styles, check, uncertain)
+        if unverified:
+            warnings.append(JobWarning(code="artifact_unverified", detail=kind, pages=unverified))
+            if options.strict:
+                raise TranslationError("verification_unavailable")
+        artifact = Artifact(
+            kind=kind, filename=file.name, size=file.stat().st_size, pages=pdf.page_count
+        )
+    return artifact, [] if uncertain else mapping
 
 
 def verify_artifacts(
@@ -331,32 +417,11 @@ def verify_artifacts(
                 if job.options.output not in ("both", kind):
                     continue
                 file = _stage_pdf(result, kind, staging)
-                mapping = page_mapping(job.options, source.page_count, kind)
-                if selection.restore:
-                    with pymupdf.open(file) as pdf:
-                        restore_pages(source, pdf, selection, kind, job.options, check)
-                with pymupdf.open(file) as pdf:
-                    reliable = _verify_pages(source, pdf, mapping, job.options, check)
-                    if reliable:
-                        mappings.extend(mapping)
-                        _apply_layout(source, pdf, mapping, styles, check)
-                    else:
-                        warnings.append(JobWarning(code="mapping_unavailable", detail=kind))
-                        for emphasis in styles.pages.values():
-                            styles.lost.update(emphasis.paragraphs)
-                    if pdf.is_dirty:
-                        pdf.saveIncr()
-                with pymupdf.open(file) as pdf:
-                    if reliable:
-                        _verify_saved_text(pdf, mapping, styles.text_pages, check)
-                    artifacts.append(
-                        Artifact(
-                            kind=kind,
-                            filename=file.name,
-                            size=file.stat().st_size,
-                            pages=pdf.page_count,
-                        )
-                    )
+                artifact, mapping = _verify_pdf(
+                    source, file, kind, job.options, selection, warnings, check, styles
+                )
+                artifacts.append(artifact)
+                mappings.extend(mapping)
         glossary = result.auto_extracted_glossary_path
         if (
             glossary

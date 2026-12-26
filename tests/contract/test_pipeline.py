@@ -28,6 +28,64 @@ def response(text, *, stop="stop", status=200):
     )
 
 
+@pytest.mark.parametrize("provider", ["anthropic", "openai_compatible", "qwen_mt"])
+@pytest.mark.parametrize("cap", [None, 128, 4096])
+def test_context_reserves_the_actual_payload_cap(tmp_path, provider, cap):
+    sent = []
+
+    def answer(request):
+        sent.append(json.loads(request.content))
+        if provider == "anthropic":
+            return httpx.Response(200, json={"content": [{"type": "text", "text": "Hallo"}]})
+        return response("Hallo")
+
+    resources = Resources(tmp_path / "c", transport=httpx.MockTransport(answer))
+    try:
+        settings = profile(provider=provider, options={"context_tokens": 512, "max_tokens": cap})
+        tracker = JobExecutionTracker()
+        pipe = TranslationPipeline(settings, resources, tracker, no_cache=True)
+        req = TranslateRequest("Hello world.", "en", "de")
+        body = pipe.adapter.prepare(settings, req).body
+        if body.get("max_tokens", 0) > 512:
+            with pytest.raises(TranslationError, match="context_length"):
+                pipe.translate(req)
+            assert not sent
+        else:
+            assert pipe.translate(req) == "Hallo"
+            assert sent == [body]
+        assert tracker.snapshot().main.calls == len(sent)
+    finally:
+        resources.close()
+
+
+@pytest.mark.parametrize(
+    ("source", "wrong", "correct"),
+    [
+        ("128 samples", "共 182 个样本", "共 128 个样本"),
+        ("2 million volunteers", "共 2万名志愿者", "共 200万名志愿者"),
+    ],
+)
+def test_changed_numbers_are_neither_cached_nor_reused(tmp_path, source, wrong, correct):
+    replies = iter((wrong, correct))
+    transport = httpx.MockTransport(lambda _: response(next(replies)))
+    resources = Resources(tmp_path / "cache", transport=transport)
+    try:
+        provider = profile(qps=100)
+        tracker = JobExecutionTracker()
+        pipe = TranslationPipeline(provider, resources, tracker)
+        req = TranslateRequest(source, "en", "zh-CN")
+        assert pipe.translate(req) == wrong
+        assert resources.cache.stats()["entries"] == 0
+        # Even an old entry from before number validation must be replaced.
+        key = cache_key(provider, req, pipe.adapter.prepare(provider, req))
+        assert resources.cache.put(key, wrong, 0)
+        assert pipe.translate(req) == pipe.translate(req) == correct
+        assert tracker.snapshot().main.calls == 2
+        assert tracker.snapshot().cache_hits == 1
+    finally:
+        resources.close()
+
+
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
@@ -626,6 +684,38 @@ def test_context_budget_blocks_network_but_does_not_force_fallback_on_cache_hit(
         with pytest.raises(TranslationError, match="context_length"):
             small.translate(TranslateRequest("a different long source text", "en", "zh-CN"))
         assert tracker.snapshot().main.calls == tracker.snapshot().cache_hits == 1
+    finally:
+        resources.close()
+
+
+@pytest.mark.parametrize(
+    ("text", "path", "purpose", "limit", "reply"),
+    [
+        ("source", "plain", "main", 16, None),
+        ("many tokens " * 40, "llm", "term", 128, None),
+        ("中文" * 80, "llm", "fallback", 80, None),
+        ("body", "llm", "main", 100, 90),
+    ],
+)
+def test_effective_prompt_budget_without_assets(
+    tmp_path, monkeypatch, text, path, purpose, limit, reply
+):
+    from pdftrans.translators.context import offline_encoding
+
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(tmp_path))
+    assert offline_encoding() is None
+    resources = Resources(
+        tmp_path / "db", transport=httpx.MockTransport(lambda _: pytest.fail("sent"))
+    )
+    tracker = JobExecutionTracker()
+    try:
+        pipe = TranslationPipeline(
+            profile(options={"context_tokens": limit, "max_tokens": reply}), resources, tracker
+        )
+        with pytest.raises(TranslationError, match="context_length"):
+            pipe.translate(TranslateRequest(text, "en", "zh-CN", path, purpose))
+        assert tracker.snapshot().total_tokens == tracker.snapshot().main.calls == 0
+        assert not tracker.in_flight and not tracker.cancel_event.is_set()
     finally:
         resources.close()
 

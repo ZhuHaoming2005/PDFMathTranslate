@@ -3,22 +3,15 @@ import { test, expect } from "@playwright/test";
 import { resolve } from "node:path";
 
 const fixture = (name: string) => resolve("../tests/fixtures", name);
-test("first use, submit, native SSE, PDF preview, download, mobile, cache", async ({
-  page,
-  request,
-}, info) => {
+test("first use, submit, native SSE, PDF preview, download, mobile, cache", async ({ page, request }) => {
   const errors: string[] = [];
   const requests: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("request", (r) => requests.push(r.url()));
-  page.on("console", (e) => {
-    if (e.type() === "error") console.log(e.text());
-  });
   const url = (await (await request.get("/fixture")).json()).endpoint;
   await page.goto("/tools/pdf/");
   await expect(page.getByRole("heading", { name: "文档翻译" })).toBeVisible();
   expect(requests.some((url) => new URL(url).pathname.endsWith("/providers"))).toBe(false);
-  await page.screenshot({ path: info.outputPath("initial.png"), fullPage: true });
   await page.getByRole("button", { name: "添加服务" }).first().click();
   const editor = page.getByRole("dialog");
   await editor.getByLabel("服务名称").fill("local");
@@ -28,7 +21,6 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
   await editor.getByRole("button", { name: "保存" }).click();
   await expect(editor).toHaveCount(0);
   await expect(page.locator(".endpoint")).toContainText(url);
-  await page.screenshot({ path: info.outputPath("configured.png"), fullPage: true });
   await page.getByTestId("pdf-input").setInputFiles(fixture("academic.pdf"));
   await page.getByRole("button", { name: "更多设置" }).click();
   await page.getByLabel("页码范围").fill("1,3");
@@ -38,7 +30,6 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
   await expect(row).toHaveAttribute("data-status", "completed", { timeout: 95000 });
   expect(requests.some((url) => url.endsWith("/events"))).toBe(true);
   await page.getByRole("button", { name: "更多设置" }).click();
-  await page.screenshot({ path: info.outputPath("completed.png"), fullPage: true });
   await row.getByRole("button", { name: "任务详情" }).click();
   await expect(page.getByText("用量明细")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -53,7 +44,6 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
   await expect(page.locator(".pane").nth(1).locator("canvas[data-rendered=true]").first()).toBeVisible({
     timeout: 20000,
   });
-  await page.screenshot({ path: info.outputPath("compare.png") });
   const contents = page.getByRole("button", { name: "目录", exact: true });
   await contents.click();
   const outline = page.getByRole("navigation", { name: "目录" });
@@ -96,7 +86,6 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
   await page.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(page.locator("canvas")).toHaveCount(0);
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.screenshot({ path: info.outputPath("mobile.png"), fullPage: true });
   expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(375);
   await page.getByRole("button", { name: "EN", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Translate documents" })).toBeVisible();
@@ -115,7 +104,7 @@ test("first use, submit, native SSE, PDF preview, download, mobile, cache", asyn
 });
 
 for (const layout of ["side_by_side", "alternating"]) {
-  test("compare dual-only selected pages on mobile, " + layout, async ({ request, page }, info) => {
+  test("compare dual-only selected pages on mobile, " + layout, async ({ request, page }) => {
     const endpoint = (await (await request.get("/fixture")).json()).endpoint;
     const base = "/tools/pdf/api/v1/";
     const profile = await request.put(base + "profiles/reader", {
@@ -142,6 +131,7 @@ for (const layout of ["side_by_side", "alternating"]) {
       },
     });
     expect(response.ok()).toBe(true);
+    const detailsPath = base + "jobs/" + (await response.json()).id;
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/tools/pdf/");
     const row = page.locator(".job").filter({ hasText: filename });
@@ -161,20 +151,35 @@ for (const layout of ["side_by_side", "alternating"]) {
     await expect(
       panes.nth(1).locator("[data-page='" + translatedPage + "'] canvas[data-rendered=true]"),
     ).toBeInViewport();
-    await page.screenshot({ path: info.outputPath("mobile-" + layout + ".png") });
     await page.getByRole("dialog").getByRole("button", { name: "双语对照" }).click();
     await expect(number).toHaveValue(layout === "alternating" ? "3" : "2");
     await page.getByRole("dialog").getByRole("button", { name: "原文" }).click();
     await expect(number).toHaveValue("3");
     await page.keyboard.press("Escape");
     await expect(page.locator("canvas")).toHaveCount(0);
+    const detail = await (await request.get(detailsPath)).json();
+    await page.route(detailsPath, (route) =>
+      route.fulfill({
+        json: {
+          ...detail,
+          seq: detail.seq + 1,
+          warnings: [{ code: "number_changed", detail: "", paragraphs: ["0:3:2", "0:3:4"] }],
+        },
+      }),
+    );
+    await row.getByRole("button", { name: "任务详情" }).click();
+    const review = page.getByRole("button", { name: "复核原文第 3 页" });
+    await expect(review).toHaveCount(1);
+    await review.click();
+    await expect(number).toHaveValue("2");
+    await expect(panes.first().locator("[data-page='3'] canvas[data-rendered=true]")).toBeInViewport();
+    await expect(
+      panes.nth(1).locator("[data-page='" + translatedPage + "'] canvas[data-rendered=true]"),
+    ).toBeInViewport();
   });
 }
 
-test("render the translated rich text in a dual-only PDF and download it", async ({
-  page,
-  request,
-}, info) => {
+test("render the translated rich text in a dual-only PDF and download it", async ({ page, request }) => {
   const base = "/tools/pdf/api/v1/";
   const endpoint = (await (await request.get("/fixture")).json()).endpoint;
   const profile = await request.put(base + "profiles/rich", {
@@ -227,13 +232,13 @@ test("render the translated rich text in a dual-only PDF and download it", async
     });
   });
   for (const pixels of ink) expect(pixels).toBeGreaterThan(40);
-  await page.screenshot({ path: info.outputPath("rich-compare.png") });
   const download = page.waitForEvent("download");
   await page.getByRole("dialog").getByRole("link", { name: "下载" }).click();
-  await (await download).saveAs(info.outputPath("rich-dual.pdf"));
+  const pdf = readFileSync(await (await download).path());
+  expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
 });
 
-test("submit a batch, review combined usage and download both PDFs", async ({ page, request }, info) => {
+test("submit a batch, review combined usage and download both PDFs", async ({ page, request }) => {
   const endpoint = (await (await request.get("/fixture")).json()).endpoint;
   const response = await request.put("/tools/pdf/api/v1/profiles/batch", {
     data: { profile: { endpoint, model: "test" }, key: { action: "clear" }, default: true },
@@ -282,7 +287,6 @@ test("submit a batch, review combined usage and download both PDFs", async ({ pa
   await expect(dialog.getByText("已完成 · 2")).toBeVisible();
   await expect(dialog.getByText("用量明细")).toBeVisible();
   await expect(dialog.locator("tbody tr").first().locator("td").first()).not.toHaveText("0");
-  await page.screenshot({ path: info.outputPath("batch.png") });
   const saved = page.waitForEvent("download");
   await dialog.getByRole("link", { name: "打包下载 (2)" }).click();
   const archive = await saved;
@@ -293,12 +297,27 @@ test("submit a batch, review combined usage and download both PDFs", async ({ pa
       .subarray(0, 2)
       .toString("ascii"),
   ).toBe("PK");
+
+  // These small files use the native URL loader. Smaller chunks would add
+  // round trips even when the first page needs the same font and text data.
+  await page.keyboard.press("Escape");
+  await page.getByRole("checkbox", { name: "省流量阅读" }).check();
+  const ranges: string[] = [];
+  page.on("request", (r) => {
+    const range = r.headers().range;
+    if (r.url().includes("/artifacts/source?inline=true") && range) ranges.push(range);
+  });
+  const row = page.locator(".job").filter({ hasText: "outline.pdf" });
+  await row.getByRole("button", { name: "阅读" }).click();
+  await expect(page.locator(".pane").first().locator("canvas[data-rendered=true]").first()).toBeVisible();
+  expect(ranges).toContain("bytes=0-32767");
+  await page.keyboard.press("Escape");
 });
 
 test("member login, same-origin submission and logout in a shared workspace", async ({
   page,
   context,
-}, info) => {
+}) => {
   await page.goto("/team/");
   const token = page.getByLabel("访问令牌");
   await token.fill("wrong");
@@ -317,7 +336,6 @@ test("member login, same-origin submission and logout in a shared workspace", as
   await page.getByRole("button", { name: "开始翻译" }).click();
   await expect(page.locator(".job")).toHaveAttribute("data-status", "queued");
   await expect(page.getByRole("button", { name: /取消|重试|删除任务/ })).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath("team.png"), fullPage: true });
   await page.reload();
   await expect(page.getByText("academic.pdf")).toBeVisible();
   await page.getByRole("button", { name: "退出登录" }).click();
@@ -359,7 +377,9 @@ test("edit protocol, quota and retry settings without an implicit provider reque
   await editor.getByLabel("最大重试次数").fill("0");
   await editor.getByLabel("重试预算").fill("15");
   await editor.getByLabel("采样温度").fill("0");
-  await editor.getByLabel("上下文限制").fill("32000");
+  const context = editor.getByLabel("上下文限制（tokens）", { exact: true });
+  await expect(context).toHaveAccessibleDescription(/o200k_base/);
+  await context.fill("32000");
   await editor.getByLabel("输出上限").fill("2048");
   const compact = editor.getByLabel("去掉批量提示词中 JSON 的缩进和多余空格");
   await expect(compact).not.toBeChecked();
@@ -420,6 +440,64 @@ test("load earlier jobs without duplicate rows or losing current updates", async
   await expect(more).toHaveCount(0);
 });
 
+test("a long warning keeps review groups bounded and keyboard accessible", async ({ page, request }) => {
+  const template = await request.post("/team/api/v1/jobs", {
+    headers: { Authorization: "Bearer local-example-member" },
+    multipart: {
+      file: {
+        name: "review.pdf",
+        mimeType: "application/pdf",
+        buffer: readFileSync(fixture("academic.pdf")),
+      },
+    },
+  });
+  expect(template.ok()).toBe(true);
+  const pages = Array.from({ length: 1003 }, (_, i) => i + 1);
+  const warning = {
+    code: "sparse_text",
+    detail: "1–1003",
+    page_count: pages.length,
+    page_ranges: [[1, 1003]],
+    paragraphs: [],
+  };
+  const job = { ...(await template.json()), status: "completed", warnings: [warning] };
+  await page.route("**/api/v1/jobs?*", (route) => route.fulfill({ json: [job] }));
+  await page.route("**/api/v1/jobs/" + job.id, (route) =>
+    route.fulfill({
+      json: {
+        ...job,
+        page_map: pages.map((p) => ({
+          source_page: p,
+          artifact_kind: "mono",
+          artifact_page: p,
+          side: "full",
+        })),
+        warnings: [{ ...warning, pages, paragraphs: pages.map((p) => "0:" + p + ":2") }],
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/tools/pdf/");
+  await expect(page.locator(".warn-text")).toContainText("共 1003 页");
+  await page.getByRole("button", { name: "任务详情" }).click();
+  const buttons = page.locator(".review-pages button");
+  await expect(buttons).toHaveCount(20);
+  await expect(buttons.first()).toHaveText("复核原文第 1 页");
+  await page.getByRole("button", { name: "下一组复核页" }).press("Enter");
+  await expect(buttons.first()).toHaveText("复核原文第 21 页");
+  await page.getByRole("button", { name: "末组复核页" }).click();
+  await expect(buttons).toHaveCount(3);
+  await expect(buttons.last()).toHaveText("复核原文第 1003 页");
+  await page.getByRole("button", { name: "上一组复核页" }).click();
+  await expect(buttons.first()).toHaveText("复核原文第 981 页");
+  await page.getByRole("button", { name: "首组复核页" }).click();
+  await expect(buttons.first()).toHaveText("复核原文第 1 页");
+  await expect(page.locator(".warning details p")).toHaveCount(0);
+  await page.getByText("查看 1003 个段落编号").click();
+  await expect(page.locator(".warning details p")).toContainText("0:1003:2");
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375);
+});
+
 test("retry after a lost acknowledgement reuses the confirmed job", async ({ page, request }) => {
   const base = "/tools/pdf/api/v1/";
   const endpoint = (await (await request.get("/fixture")).json()).endpoint;
@@ -450,9 +528,16 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
   await page.route(`**/api/v1/jobs/${source.id}/retry*`, async (route) => {
     keys.push(route.request().headers()["idempotency-key"]);
     if (route.request().url().includes("confirm_change=true") && !committed) {
+      expect(new URL(route.request().url()).searchParams.get("expected_profile_revision")).toBeTruthy();
       const reply = await route.fetch();
+      if (reply.status() === 409) {
+        await route.fulfill({ response: reply });
+        return;
+      }
       expect(reply.status()).toBe(202);
-      committed = (await reply.json()).id;
+      const accepted = await reply.json();
+      expect(accepted.profiles.main.model).toBe("reviewed-again");
+      committed = accepted.id;
       await gate.promise;
       await route.fulfill({ status: 503, json: { detail: "network_error" } });
       return;
@@ -464,6 +549,10 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
     await retry.click();
     const confirmation = page.getByRole("dialog", { name: "确认操作" });
     await expect(confirmation).toContainText("updated");
+    await configure("reviewed-again");
+    await confirmation.getByRole("button", { name: "继续" }).click();
+    await expect(confirmation).toContainText("reviewed-again");
+    await expect(rows).toHaveCount(1);
     await confirmation.getByRole("button", { name: "继续" }).click();
     await expect.poll(() => committed).toBeTruthy();
     await expect(retry).toBeDisabled();
@@ -475,7 +564,7 @@ test("retry after a lost acknowledgement reuses the confirmed job", async ({ pag
   }
   await expect(page.getByRole("alert")).toContainText("连接失败");
   await retry.click();
-  await expect.poll(() => keys.length).toBe(3);
+  await expect.poll(() => keys.length).toBe(4);
   await expect(retry).toBeEnabled();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(keys[0]).toBeTruthy();
@@ -520,6 +609,8 @@ test("mixed pages stay aligned and deleting a preview leaves other job details a
   await page.goto("/tools/pdf/");
   const row = page.locator(".job").filter({ hasText: "mixed.pdf" });
   await expect(row).toHaveAttribute("data-status", "completed", { timeout: 95000 });
+  // Start with a stable list so neither the list nor the detail needs a body on refresh.
+  await page.reload();
   await row.getByRole("button", { name: "阅读" }).click();
   const panes = page.locator(".pane");
   await expect(panes).toHaveCount(2);
@@ -548,12 +639,21 @@ test("mixed pages stay aligned and deleting a preview leaves other job details a
   });
   await expect(page.getByRole("textbox", { name: "当前页码" })).toHaveValue("3");
   await expect(panes.first().locator("[data-page='3'] canvas[data-rendered=true]")).toBeInViewport();
+  const hits = [base + "jobs?", job].map((path) =>
+    page.waitForResponse((r) => r.url().includes(path) && r.status() === 304, { timeout: 6000 }),
+  );
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  for (const hit of await Promise.all(hits)) {
+    expect(hit.request().headers()["if-none-match"]).toBe(hit.headers().etag);
+  }
+  await expect(counter).toHaveValue("3");
   const snapshot = await (await request.get(job)).json();
   await page.route(job, (route) =>
     route.fulfill({ json: { ...snapshot, expired: true, seq: snapshot.seq + 1 } }),
   );
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(panes).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "阅读" })).toHaveCount(0);
   const other = { ...snapshot, id: "other", filename: "other.pdf" };
   await page.route("**/api/v1/jobs?*", (route) => route.fulfill({ json: [other] }));
   await page.route(base + "jobs/other", (route) => route.fulfill({ json: other }));

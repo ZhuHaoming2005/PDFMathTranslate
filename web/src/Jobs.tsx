@@ -12,8 +12,10 @@ import {
   CircleStop,
   Trash2,
 } from "lucide-react";
-import { active, api, ApiError, artifact, formatSize, path, type Job } from "./api";
+import { active, api, ApiError, artifact, conditionalGet, formatSize, path, type Job } from "./api";
 import { Dialog } from "./shared";
+import { preference, savePreference } from "./preferences";
+import { JobWarnings, WarningText } from "./JobWarnings";
 import type { useJobCommands } from "./useJobCommands";
 
 const Reader = lazy(() => import("./Reader"));
@@ -143,7 +145,7 @@ function BatchDetails({ id, close }: { id: string; close: () => void }) {
   );
 }
 
-function Billing({ job }: { job: Job }) {
+function JobDetails({ job, review }: { job: Job; review: (page: number) => void }) {
   const { t } = useTranslation();
   return (
     <div className="stack">
@@ -172,14 +174,7 @@ function Billing({ job }: { job: Job }) {
           <strong>{job.summary.unknown}</strong>
         </div>
       </div>
-      {job.warnings.map((w) => (
-        <div className="warning" key={w.code + w.detail}>
-          <strong>
-            {t(w.code)} {w.detail}
-          </strong>
-          <p>{w.paragraphs.join(" · ")}</p>
-        </div>
-      ))}
+      <JobWarnings job={job} review={visible(job) ? review : undefined} />
       <UsageTable usage={job.usage} />
       {visible(job) && (
         <div className="row wrap">
@@ -210,10 +205,11 @@ export function Jobs({
   commands: ReturnType<typeof useJobCommands>;
 }) {
   const { t } = useTranslation();
-  const { pending, command, remove } = commands;
+  const { pending, command, remove, accept } = commands;
   const [filter, setFilter] = useState("all");
+  const [lowBandwidth, setLowBandwidth] = useState(() => preference("reader-low-bandwidth") === "1");
   const [group, setGroup] = useState("");
-  const [selection, setSelection] = useState<{ id: string; mode: "details" | "reader" }>();
+  const [selection, setSelection] = useState<{ id: string; mode: "details" | "reader"; page?: number }>();
   const focused = jobs.find((job) => job.id === selection?.id);
   const reading = selection?.mode === "reader";
   // Progress events already contain live usage. Request full diagnostics only at completion.
@@ -225,28 +221,45 @@ export function Jobs({
     : snapshot?.id === terminal.id && snapshot.seq >= terminal.seq
       ? snapshot
       : undefined;
+  const terminalId = terminal?.id;
   useEffect(() => {
-    if (!terminal) {
+    if (!terminalId) {
       setSnapshot(undefined);
       return;
     }
     let live = true;
+    let pending = false;
+    let tag: string | undefined;
     setFailed(false);
-    const refresh = () => {
-      if (document.hidden) return;
-      api<Job>(`jobs/${terminal.id}`)
-        .then((job) => {
-          if (!live) return;
-          setFailed(false);
-          setSnapshot((prev) => (prev?.id === job.id && prev.seq >= job.seq ? prev : job));
-        })
-        .catch((e) => {
-          if (!live) return;
-          if (e instanceof ApiError && e.code === 404) remove(terminal.id);
-          else setFailed(true);
-        });
+    const refresh = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const result = await conditionalGet<Job>(`jobs/${terminalId}`, tag);
+        if (!live) return;
+        setFailed(false);
+        if (!result) return;
+        tag = result.tag;
+        const job = result.data;
+        setSnapshot((prev) => (prev?.id === job.id && prev.seq >= job.seq ? prev : job));
+        // Expiry can affect a selected historical row outside the polled first
+        // page. Update its controls without retaining a full mapping in the list.
+        if (terminal && job.seq > terminal.seq && (job.expired || job.artifacts_missing))
+          accept({
+            ...terminal,
+            seq: job.seq,
+            expired: job.expired,
+            artifacts_missing: job.artifacts_missing,
+          });
+      } catch (e) {
+        if (!live) return;
+        if (e instanceof ApiError && e.code === 404) remove(terminalId);
+        else setFailed(true);
+      } finally {
+        pending = false;
+      }
     };
-    refresh();
+    void refresh();
     const timer = setInterval(refresh, 12000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -254,7 +267,7 @@ export function Jobs({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [terminal, remove]);
+  }, [terminalId, terminal, remove, accept]);
   const items = jobs.filter(
     (job) => filter === "all" || (filter === "active" ? active(job) : job.status === filter),
   );
@@ -266,6 +279,18 @@ export function Jobs({
         <h2>
           {t("jobs")} <small className="count">{jobs.length}</small>
         </h2>
+        <label className="check" title={t("lowBandwidthHint")}>
+          <input
+            type="checkbox"
+            checked={lowBandwidth}
+            onChange={(event) => {
+              const checked = event.currentTarget.checked;
+              setLowBandwidth(checked);
+              savePreference("reader-low-bandwidth", checked ? "1" : "0");
+            }}
+          />
+          {t("lowBandwidth")}
+        </label>
         <div className="filters">
           {["all", "active", "completed", "failed"].map((value) => (
             <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
@@ -317,10 +342,10 @@ export function Jobs({
                     </div>
                   )}
                   {job.error && <small className="problem">{t(job.error)}</small>}
-                  {job.warnings.map((w) => (
-                    <small className="warn-text" key={w.code + w.detail}>
+                  {job.warnings.map((w, i) => (
+                    <small className="warn-text" key={w.code + i}>
                       <AlertTriangle />
-                      {t(w.code)} {w.detail}
+                      <WarningText warning={w} />
                     </small>
                   ))}
                 </div>
@@ -406,12 +431,20 @@ export function Jobs({
           {!selected ? (
             <div className="empty">{t(failed ? "network_error" : "loading")}</div>
           ) : !reading ? (
-            <Billing job={selected} />
+            <JobDetails
+              job={selected}
+              review={(page) => setSelection({ id: selected.id, mode: "reader", page })}
+            />
           ) : !visible(selected) ? (
             <div className="empty">{t(selected.expired ? "expired" : "artifacts_missing")}</div>
           ) : (
             <Suspense fallback={<div className="empty">{t("loading")}…</div>}>
-              <Reader key={selected.id} job={selected} />
+              <Reader
+                key={selected.id}
+                job={selected}
+                startPage={selection?.page}
+                lowBandwidth={lowBandwidth}
+              />
             </Suspense>
           )}
         </Dialog>

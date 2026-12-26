@@ -6,6 +6,7 @@ import unicodedata
 from collections import Counter, defaultdict, deque
 from collections.abc import Iterator
 
+from .numbers import number_issue
 from .types import TranslateRequest, TranslateResponse, TranslationError, is_rows
 
 _TAG = re.compile(
@@ -228,6 +229,8 @@ def validate(
 def valid_cached_single(req: TranslateRequest, value: str) -> bool:
     """Older entries may predate the current placeholder and text rules."""
     try:
-        return validate(req, TranslateResponse(value)) == value
+        return validate(req, TranslateResponse(value)) == value and not number_issue(
+            req.input_parts()[1], value
+        )
     except TranslationError:
         return False

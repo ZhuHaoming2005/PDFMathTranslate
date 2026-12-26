@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pdftrans.config.models import AppConfig, Defaults, ProviderProfile, ServerSettings
-from pdftrans.config.store import ProfileManager
+from pdftrans.config.store import KeyUpdate, ProfileManager
 from pdftrans.engine.models import Artifact, JobWarning, Result
 from pdftrans.server.app import create_app
 from pdftrans.server.auth import Auth, Guard
@@ -43,6 +43,39 @@ def local(tmp_path):
 
 def submit(client, **kwargs):
     return client.post(API + "/jobs", files={"file": PDF}, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "mime"),
+    [
+        ("mjs", "text/javascript"),
+        ("js", "text/javascript"),
+        ("css", "text/css"),
+        ("wasm", "application/wasm"),
+    ],
+)
+def test_built_assets_ignore_host_mime_table(tmp_path, monkeypatch, suffix, mime):
+    from pdftrans.server import app
+
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("home")
+    path = f"assets/test.{suffix}"
+    (static / path).write_bytes(b"export default 1")
+    monkeypatch.setattr(app, "__file__", str(tmp_path / "app.py"))
+    monkeypatch.setattr("starlette.responses.guess_type", lambda _: ("text/plain", None))
+    with TestClient(create_app(services(tmp_path)), base_url=ORIGIN, client=LOCAL) as client:
+        response = client.get("/" + path)
+        assert response.status_code == 200 and response.content == b"export default 1"
+        partial = client.get("/" + path, headers={"Range": "bytes=0-5"})
+        assert partial.status_code == 206 and partial.content == b"export"
+        head = client.head("/" + path)
+        assert head.status_code == 200 and not head.content
+        for item in (response, partial, head):
+            assert item.headers["content-type"].split(";")[0] == mime
+        etag = response.headers["etag"]
+        assert client.get("/" + path, headers={"If-None-Match": etag}).status_code == 304
+        assert client.get("/assets/missing.mjs").status_code == 404
 
 
 def staged(manager, job_id):
@@ -145,6 +178,134 @@ def test_retry_replays_one_committed_command_even_if_its_source_has_expired(loca
     assert client.post(command, headers=headers).json()["id"] == first.json()["id"]
     assert client.post(command).status_code == 410
     assert len(manager.db.jobs()) == 3
+
+
+def test_retry_confirmation_is_bound_to_the_displayed_snapshot(local, monkeypatch):
+    client, manager = local
+
+    def configure(cap):
+        manager.profiles.put(
+            "a", ProviderProfile(preset="deepseek", options={"max_tokens": cap}), KeyUpdate()
+        )
+
+    configure(256)
+    source = manager.cancel(submit(client).json()["id"])
+    route = API + f"/jobs/{source.id}/retry"
+    headers = {"Idempotency-Key": "reviewed"}
+
+    def retry(**params):
+        return client.post(route, headers=headers, params=params)
+
+    configure(512)
+    preview = retry()
+    assert preview.status_code == 409 and preview.json()["current"]["main"]["max_tokens"] == "512"
+    assert retry(confirm_change=True).status_code == 409
+    revision = preview.json()["profile_revision"]
+    configure(4096)
+    stale = retry(confirm_change=True, expected_profile_revision=revision)
+    assert stale.status_code == 409
+    assert stale.json()["current"]["main"]["max_tokens"] == "4096"
+    assert stale.json()["profile_revision"] != revision
+    assert len(manager.db.jobs()) == 1
+    confirmed = retry(
+        confirm_change=True, expected_profile_revision=stale.json()["profile_revision"]
+    )
+    assert confirmed.status_code == 202
+    assert confirmed.json()["profiles"]["main"]["max_tokens"] == "4096"
+    sent = []
+    monkeypatch.setattr(manager.worker, "idle", True)
+    monkeypatch.setattr(
+        manager.worker,
+        "send",
+        lambda kind, key, attempt, data: sent.append(data.main.options.max_tokens),
+    )
+    manager._dispatch()
+    assert sent == [4096]
+    configure(8192)
+    assert retry().json()["id"] == confirmed.json()["id"]
+    assert len(manager.db.jobs()) == 2
+
+
+def test_conditional_job_reads_skip_unchanged_snapshots(local):
+    client, manager = local
+    one = submit(client, data={"batch_id": "a"}).json()["id"]
+    two = submit(client, data={"batch_id": "b"}).json()["id"]
+    latest = API + "/jobs?limit=2&compact=true"
+    details = API + "/jobs/" + one
+    listing, detail = client.get(latest), client.get(details)
+    assert detail.headers["etag"] != listing.headers["etag"]
+
+    def request(route, previous):
+        return client.get(route, headers={"If-None-Match": previous.headers["etag"]})
+
+    reads = []
+    manager.db.db.set_trace_callback(lambda sql: reads.append(sql.lower()))
+    for route, prev in [(latest, listing), (details, detail)]:
+        hit = request(route, prev)
+        assert hit.status_code == 304 and hit.content == b""
+        assert hit.headers["etag"] == prev.headers["etag"]
+        assert "no-store" in hit.headers["cache-control"]
+        assert "cookie" in hit.headers["vary"].lower()
+    assert not any("snapshot" in sql for sql in reads)
+    assert request(latest.replace("true", "false"), listing).status_code == 200
+    assert request(latest + "&batch_id=a", listing).status_code == 200
+    assert request(latest + "&before_id=" + two, listing).status_code == 200
+    assert request(details, listing).status_code == 200
+    assert (
+        client.get(
+            details, headers={"If-None-Match": '"other", ' + detail.headers["etag"]}
+        ).status_code
+        == 304
+    )
+    assert client.get(details, headers={"If-None-Match": "*"}).status_code == 304
+    manager.cancel(two)
+    next_list = request(latest, listing)
+    assert next_list.status_code == 200
+    assert request(details, detail).status_code == 304
+    cancelled = manager.cancel(one)
+    update = request(details, detail)
+    assert update.status_code == 200 and update.json()["status"] == "cancelled"
+    manager._change(cancelled, expired=True)
+    expired = request(details, update)
+    assert expired.status_code == 200 and expired.json()["expired"]
+    manager.db.delete(manager.db.get(one))
+    assert request(details, expired).status_code == 404
+    after = request(latest, next_list)
+    assert after.status_code == 200 and [j["id"] for j in after.json()] == [two]
+    submit(client)
+    assert request(latest, after).status_code == 200
+
+
+@pytest.mark.parametrize("detail", [False, True])
+def test_conditional_miss_tags_the_served_snapshot_during_update(local, monkeypatch, detail):
+    client, manager = local
+    job_id = submit(client).json()["id"]
+    path = API + "/jobs" + (f"/{job_id}" if detail else "?compact=true")
+    original = client.get(path)
+    method = "job_version" if detail else "job_versions"
+    read = getattr(manager.db, method)
+
+    def racing_query(*args):
+        versions = read(*args)
+        manager.cancel(job_id)
+        return versions
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manager.db, method, racing_query)
+        fresh = client.get(path, headers={"If-None-Match": '"stale"'})
+    assert fresh.status_code == 200 and fresh.headers["etag"] != original.headers["etag"]
+    assert (fresh.json() if detail else fresh.json()[0])["status"] == "cancelled"
+    assert client.get(path, headers={"If-None-Match": fresh.headers["etag"]}).status_code == 304
+    assert client.get(path).content == fresh.content
+
+
+def test_list_tags_cannot_be_reused_in_another_workspace(tmp_path):
+    with TestClient(create_app(services(tmp_path / "one")), base_url=ORIGIN, client=LOCAL) as first:
+        tag = first.get(API + "/jobs").headers["etag"]
+    with TestClient(
+        create_app(services(tmp_path / "two")), base_url=ORIGIN, client=LOCAL
+    ) as second:
+        assert second.get(API + "/jobs", headers={"If-None-Match": tag}).status_code == 200
 
 
 def test_lease_range_and_batch_archive(local):
@@ -293,7 +454,11 @@ def test_shared_auth_roles_and_redaction(tmp_path, monkeypatch):
         created = submit(client, headers=member)
         assert created.status_code == 202
         job_url = API + "/jobs/" + created.json()["id"]
-        assert client.get(job_url, headers=member).status_code == 200
+        detail = client.get(job_url, headers=member)
+        assert detail.status_code == 200
+        conditional = {"If-None-Match": detail.headers["etag"]}
+        assert client.get(job_url, headers=conditional).status_code == 401
+        assert client.get(job_url, headers=member | conditional).status_code == 304
         for verb in ("cancel", "retry"):
             assert client.post(job_url + "/" + verb, headers=member).status_code == 403
         assert client.get(job_url, headers=member).json()["status"] == "queued"
@@ -317,6 +482,7 @@ def test_shared_auth_roles_and_redaction(tmp_path, monkeypatch):
         )
         assert "sensitive" not in client.get(API + "/jobs", headers=member).text
     with TestClient(create_app(container), base_url=ORIGIN, client=LOCAL, headers=admin) as client:
+        assert client.get(job_url, headers=conditional).status_code == 200
         assert client.post(job_url + "/cancel").json()["status"] == "cancelled"
         assert client.post(job_url + "/retry").status_code == 202
         path = API + "/profiles/a"
@@ -492,16 +658,25 @@ def test_compact_lists_leave_details_and_public_defaults_intact(local):
     result.page_map = [
         PageMapping(source_page=1, artifact_kind="mono", artifact_page=1, side="full")
     ]
-    result.warnings = [JobWarning(code="style_lost", paragraphs=["p1"])]
+    result.warnings = [JobWarning(code="style_lost", paragraphs=["p1"], pages=[1])]
     result.summary.style_issues = ["p1"]
+    result.summary.number_issues = ["p2"]
+    result.summary.number_reviews = ["p3"]
     manager._finish(running, result)
     entry = client.get(API + "/jobs?compact=true").json()[0]
     assert not entry["page_map"] and not entry["summary"]["style_issues"]
+    assert not entry["summary"]["number_issues"] and not entry["summary"]["number_reviews"]
     assert not entry["warnings"][0]["paragraphs"]
+    assert not entry["warnings"][0]["pages"]
+    assert entry["warnings"][0]["page_ranges"] == [[1, 1]]
+    assert entry["warnings"][0]["page_count"] == 1
     full = client.get(API + "/jobs").json()[0]
     assert full == client.get(API + "/jobs/" + job_id).json()
     assert full["page_map"] and full["summary"]["style_issues"] == ["p1"]
+    assert full["summary"]["number_issues"] == ["p2"]
+    assert full["summary"]["number_reviews"] == ["p3"]
     assert full["warnings"][0]["paragraphs"] == ["p1"]
+    assert full["warnings"][0]["pages"] == [1]
     assert "schema" in client.get(API + "/providers").json()
     assert "schema" not in client.get(API + "/providers?include_schema=false").json()
     assert client.get(API + "/profiles").json()["a"]["llm"]

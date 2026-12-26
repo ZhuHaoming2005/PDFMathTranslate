@@ -70,7 +70,6 @@ def run(
     resources = Resources(cache_file or tmp_path / "cache.db")
     try:
         result = execute(job, model, resources, JobExecutionTracker(), lambda event: None)
-        print(scenario.mode, scenario.calls, result.model_dump())
         if provider == "openai_compatible":
             assert result.usage.total_tokens == len(scenario.calls) * 10
             if scenario.mode in {"invalid", "malformed", "short", "all_failed", "partial"}:
@@ -266,6 +265,27 @@ def test_historical_samples(tmp_path, backend, model, file):
         with pymupdf.open(tmp_path / "staging" / f"{kind}.pdf") as doc:
             assert doc.page_count == 1
             assert "译文" in "".join(doc[0].get_text(sort=True).split())
+
+
+def test_context_guard_uses_final_messages_for_terms_and_fallbacks(tmp_path, backend, model):
+    from pdftrans.translators.context import offline_encoding
+
+    encoding = offline_encoding()
+    assert encoding is not None
+    result = run(
+        tmp_path,
+        backend,
+        model,
+        file=FIXTURES / "academic.pdf",
+        strict=True,
+        extract_terms=True,
+        no_cache=True,
+        output="mono",
+        context_tokens=512,
+    )
+    assert result.status == "completed"
+    assert result.usage.fallback.calls and backend[0].prompts
+    assert max(len(encoding.encode_ordinary(text)) for text in backend[0].prompts) <= 512 - 8
 
 
 def test_deepl_real_engine(tmp_path, backend, model):

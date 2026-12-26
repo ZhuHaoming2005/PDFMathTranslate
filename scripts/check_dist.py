@@ -193,6 +193,7 @@ def main():
         with tarfile.open(sdist) as archive:
             names = set(archive.getnames())
             assert not any("node_modules/" in member for member in names)
+            assert not any(member.endswith(".log") for member in names)
             assert all(f"{name}/src/{file}" in names for file in wanted)
             for required in (
                 "scripts/build_hook.py",
@@ -203,6 +204,8 @@ def main():
                 "web/index.html",
                 "web/package-lock.json",
                 "web/vite.config.ts",
+                "web/playwright.config.ts",
+                "web/e2e/portable.mjs",
                 "web/src/main.tsx",
                 "web/public/mark.svg",
                 "uv.lock",

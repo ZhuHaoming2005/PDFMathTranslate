@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.37,<0.1",
     "rich>=15,<16",
     "starlette>=1.11.2,<1.12",
+    "tiktoken>=0.14.0",
     "tomli-w>=1.2,<2",
     "typer>=0.29.5,<0.30",
     "uvicorn>=0.58,<0.59",
@@ -39,12 +40,15 @@ path = "scripts/build_hook.py"
 packages = ["src/pdftrans"]
 
 [tool.hatch.build.targets.sdist]
+# Skip virtual environments and transient build trees while still packaging the offline UI.
+skip-excluded-dirs = true
 include = [
-    "src", "tests", "web/src", "web/public", "web/e2e", "web/*.*", "web/.prettierrc.json",
+    "src", "tests", "web/src", "web/public", "web/e2e", "web/index.html", "web/package*.json",
+    "web/*.config.ts", "web/tsconfig.json", "web/.prettierrc.json",
     "scripts", "docs", "uv.lock", "README.md", "LICENSE", "Dockerfile", ".dockerignore",
     ".python-version", ".github/actions", ".github/workflows",
 ]
-exclude = ["web/node_modules", "web/test-results", "web/playwright-report"]
+exclude = ["web/node_modules", "web/test-results", "web/playwright-report", "!src/pdftrans/server/static/"]
 
 [dependency-groups]
 dev = [
@@ -53,7 +57,6 @@ dev = [
     "pyright==1.1.414",
     "pytest==9.2.0",
     "ruff==0.17.8",
-    "tiktoken>=0.14.0",
 ]
 
 [tool.uv]

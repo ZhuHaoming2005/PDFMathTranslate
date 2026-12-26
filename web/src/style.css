@@ -327,6 +327,7 @@ legend {
   margin-bottom: 8px;
 }
 label small,
+label + small,
 .endpoint {
   display: block;
   margin-top: 6px;
@@ -658,6 +659,28 @@ input[type="checkbox"] {
   background: #fff6e1;
   padding: 10px 13px;
   border-radius: 8px;
+}
+.warning summary {
+  cursor: pointer;
+  margin-top: 6px;
+  font-size: 13px;
+}
+.review-nav {
+  margin-top: 8px;
+  gap: 3px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.review-nav small {
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  min-width: 7em;
+}
+.review-pages,
+.warning details p {
+  margin-top: 8px;
+  max-height: 11rem;
+  overflow-y: auto;
 }
 .job-controls {
   flex-wrap: wrap;

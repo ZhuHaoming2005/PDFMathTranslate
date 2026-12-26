@@ -4,6 +4,8 @@ import os
 import tempfile
 import threading
 import tomllib
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, Self
 
@@ -53,6 +55,12 @@ class ProfileManager:
         self.path = path or config_path()
         self.config = config or load_config(self.path)
         self._lock = threading.Lock()
+
+    @contextmanager
+    def locked_config(self) -> Generator[AppConfig, None, None]:
+        """Keep profile updates from interleaving with a reviewed retry's publication."""
+        with self._lock:
+            yield self.config
 
     def put(
         self, name: str, profile: ProviderProfile, key: KeyUpdate, *, default: bool = False

@@ -6,9 +6,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from starlette.types import Scope
 
 from pdftrans.config.models import JobOptions, ProviderOptions, ProviderProfile
 from pdftrans.runtime.job_manager import Expired, ProfileChanged, WorkerUnavailable
@@ -18,6 +19,23 @@ from pdftrans.storage.state_db import Conflict
 from .auth import Guard
 from .deps import Container
 from .routes import cache, jobs, profiles, system
+
+
+class _WebFiles(StaticFiles):
+    # Windows registry associations can label PDF.js modules as text/plain.
+    # Keep the override local to our bundle and retain Starlette's file handling.
+    _types = {
+        ".mjs": "text/javascript",
+        ".js": "text/javascript",
+        ".css": "text/css",
+        ".wasm": "application/wasm",
+    }
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200 and (mime := self._types.get(Path(path).suffix.lower())):
+            response.headers["content-type"] = mime
+        return response
 
 
 def create_app(container: Container | None = None) -> FastAPI:
@@ -45,7 +63,7 @@ def create_app(container: Container | None = None) -> FastAPI:
         api.include_router(router, prefix="/api/v1")
     static = Path(__file__).parent / "static"
     if (static / "index.html").is_file():
-        api.mount("/", StaticFiles(directory=static, html=True), name="web")
+        api.mount("/", _WebFiles(directory=static, html=True), name="web")
     return api
 
 
@@ -88,7 +106,7 @@ def _register_error_handlers(api: FastAPI) -> None:
     async def conflict(request: Request, exc: Conflict):
         data: dict[str, object] = {"detail": str(exc)}
         if isinstance(exc, ProfileChanged):
-            data.update(previous=exc.previous, current=exc.current)
+            data.update(previous=exc.previous, current=exc.current, profile_revision=exc.revision)
         return JSONResponse(data, status_code=409)
 
     @api.exception_handler(TimeoutError)

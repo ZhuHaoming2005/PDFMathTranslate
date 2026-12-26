@@ -18,10 +18,14 @@ jobs:
         run: |
           uv run --locked python scripts/check_dist.py
           uv run --locked python scripts/windows_portable.py
-      - name: Test hidden parent, spawn, PDF save, model providers and shutdown
+      - name: Install the browser for the portable reader check
+        working-directory: web
+        run: npx --no-install playwright install chromium
+      - name: Test hidden parent, spawn, PDF save, reader, model providers and shutdown
         run: |
           uv run --locked pdftrans assets warmup
-          uv run --locked python scripts/check_windows.py
+          uv run --locked python scripts/check_offline.py "$env:RUNNER_TEMP\offline"
+          uv run --locked python scripts/check_windows.py --browser
           uv run --locked pytest -q --soak tests/integration/test_worker.py -k replacement
       - uses: actions/upload-artifact@v6
         with:

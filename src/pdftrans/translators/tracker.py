@@ -18,6 +18,7 @@ class JobExecutionTracker:
         self._notify = notify
         self.first_fatal_error: TranslationError | None = None
         self.term_error: str | None = None
+        self.context_exceeded = False
         self._term_stopped = False
         self.in_flight: set[object] = set()
         self._usage = UsageBreakdown()
@@ -62,6 +63,8 @@ class JobExecutionTracker:
             elif error.fatal and self.first_fatal_error is None:
                 self.first_fatal_error = error
                 self.cancel_event.set()
+            elif error.code == "context_length":
+                self.context_exceeded = True
         self._changed()
 
     def admit(self, term: bool) -> object:

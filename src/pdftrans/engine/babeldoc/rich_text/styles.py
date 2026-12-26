@@ -12,12 +12,11 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from itertools import accumulate, groupby
 
-from pdftrans.translators.validation import has_text
-
 from ..compatibility.captures import stage_index, stage_pages
 from ..compatibility.rendering import Glyph, PageEmphasis
 from ..compatibility.subsets import TargetFonts
 from ..compatibility.traits import Face, fill_color, page_faces, paragraph_face
+from ..visibility import target_samples
 from .hints import Range, StyleHints, source_runs
 
 _PLAIN = Face()
@@ -76,7 +75,8 @@ class StylePlan:
     def __init__(self, hints: StyleHints | None = None, *, rich_text: bool = True):
         self.hints = hints
         self.rich_text = rich_text
-        self.text_pages: set[int] = set()
+        # Presence means this page requires visible text, even for a symbol-only sample.
+        self.samples: dict[int, tuple[str, ...]] = {}
         self.pending: dict[tuple[int, int], list[tuple[str, Face]]] = {}
         self.pages: dict[int, PageEmphasis] = {}
         self.fonts = TargetFonts()
@@ -88,13 +88,8 @@ class StylePlan:
         translated = [
             p for p in page["paragraphs"] if "Translated" in (p.get("translation_outcome") or {})
         ]
-        if any(
-            has_text(run["TranslatedText"]["value"]["unicode"])
-            for paragraph in translated
-            for run in paragraph.get("content", ())
-            if "TranslatedText" in run
-        ):
-            self.text_pages.add(number)
+        if (samples := target_samples(translated)) is not None:
+            self.samples[number] = samples
         if not self.rich_text or not translated:
             return
         faces = page_faces(document, page, self.hints.descriptors if self.hints else {})

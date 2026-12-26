@@ -8,8 +8,15 @@ import tempfile
 from pathlib import Path
 
 LOCAL_ONLY = """
+import socket
 import sys
 def deny(event, args):
+    # Windows asyncio wakes its loop using a socket pair. CPython implements
+    # this with a local connect. Still reject ordinary loopback clients.
+    if (sys.platform == 'win32' and event == 'socket.connect'
+            and args[1][0] in ('127.0.0.1', '::1')
+            and sys._getframe(1).f_code is getattr(socket.socketpair, '__code__', None)):
+        return
     if event in {'socket.connect', 'socket.getaddrinfo', 'socket.sendto'}:
         raise RuntimeError(f'offline test attempted {event}')
 sys.addaudithook(deny)

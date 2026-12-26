@@ -5,17 +5,41 @@ export interface PageTarget {
   side: "left" | "right" | "full";
 }
 
-export function mappedViews(job: Job) {
+function comparisonPages(job: Job) {
   const useMono =
     job.page_map.some((m) => m.artifact_kind === "mono") ||
     (!job.page_map.length && job.manifest.some((a) => a.kind === "mono"));
   const kind = useMono ? "mono" : "dual";
   const entries = job.page_map.filter((m) => m.artifact_kind === kind);
+  return { kind, entries } as const;
+}
+
+export function mappedViews(job: Job) {
+  const { kind, entries } = comparisonPages(job);
   return {
     kind,
     original: entries.map((m) => ({ page: m.source_page, side: "full" as const })),
     translated: entries.map((m) => ({ page: m.artifact_page, side: m.side })),
   } as const;
+}
+
+export function reviewIndex(job: Job) {
+  return new Map(comparisonPages(job).entries.map((item, index) => [item.source_page, index + 1]));
+}
+
+export function reviewTargets(index: ReadonlyMap<number, number>, warning: Job["warnings"][number]) {
+  const pages = new Set(warning.pages);
+  for (const id of warning.paragraphs) {
+    const match = /^\d+:(\d+):\d+$/.exec(id);
+    if (match) pages.add(Number(match[1]));
+  }
+  // Unlike a view switch, review must never jump to a neighbouring retained page.
+  const targets = [];
+  for (const page of pages) {
+    const position = index.get(page);
+    if (position) targets.push({ page, index: position });
+  }
+  return targets.sort((a, b) => a.index - b.index);
 }
 
 // Estimate unseen sheets with the first page. Reading a page refines its own

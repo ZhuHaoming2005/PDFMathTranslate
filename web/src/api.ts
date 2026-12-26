@@ -50,7 +50,14 @@ export interface Job {
     unknown_usage: number;
     cache_hits: number;
   };
-  warnings: { code: string; detail: string; paragraphs: string[] }[];
+  warnings: {
+    code: string;
+    detail: string;
+    paragraphs: string[];
+    pages?: number[];
+    page_count?: number;
+    page_ranges?: [number, number][];
+  }[];
   error: string | null;
 }
 export interface Profile {
@@ -125,16 +132,18 @@ export class ApiError extends Error {
       errors?: { field: string; code: string }[];
       previous?: object;
       current?: object;
+      profile_revision?: string;
     },
   ) {
     super(body.detail);
   }
 }
 
-export async function api<T>(route: string, method = "GET", data?: unknown, key?: string): Promise<T> {
+async function request(route: string, method: string, data?: unknown, key?: string, tag?: string) {
   const headers = new Headers();
   if (csrf) headers.set("X-CSRF-Token", csrf);
   if (key) headers.set("Idempotency-Key", key);
+  if (tag) headers.set("If-None-Match", tag);
   let body: FormData | string | undefined;
   if (data instanceof FormData) body = data;
   else if (data !== undefined) {
@@ -142,14 +151,29 @@ export async function api<T>(route: string, method = "GET", data?: unknown, key?
     body = JSON.stringify(data);
   }
   const response = await fetch(path(route), { method, headers, body, credentials: "same-origin" });
-  if (!response.ok) {
+  if (!response.ok && !(tag && response.status === 304)) {
     const parsed = await response.json().catch(() => ({ detail: "network_error" }));
     if (response.status === 401 && route !== "session")
       window.dispatchEvent(new Event("session-expired"));
     throw new ApiError(response.status, parsed);
   }
+  return response;
+}
+
+export async function api<T>(route: string, method = "GET", data?: unknown, key?: string): Promise<T> {
+  const response = await request(route, method, data, key);
   if (response.status === 204) return undefined as T;
   return response.json();
+}
+
+// Validators belong to the mounted view that owns the last successful response.
+export async function conditionalGet<T>(
+  route: string,
+  tag?: string,
+): Promise<{ data: T; tag?: string } | undefined> {
+  const response = await request(route, "GET", undefined, undefined, tag);
+  if (response.status === 304) return;
+  return { data: await response.json(), tag: response.headers.get("ETag") ?? undefined };
 }
 
 export async function session(token?: string) {
@@ -161,63 +185,6 @@ export async function session(token?: string) {
   }
   csrf = user.csrf;
   return user;
-}
-
-export function updateJob(jobs: Job[], next: Job): Job[] {
-  const found = jobs.find((j) => j.id === next.id);
-  if (!found) return [next, ...jobs];
-  return next.seq > found.seq ? jobs.map((j) => (j.id === next.id ? next : j)) : jobs;
-}
-
-export interface HistoryPage {
-  jobs: Job[];
-  before?: string;
-}
-
-export const pageSize = 100;
-
-export function removeJob(previous: HistoryPage, id: string): HistoryPage {
-  const jobs = previous.jobs.filter((job) => job.id !== id);
-  return { jobs, before: previous.before === id ? jobs.at(-1)?.id : previous.before };
-}
-
-// A fresh first page only proves absence within the range it covers. Retain
-// older pages and jobs added after the refresh started.
-export function refreshHistory(previous: HistoryPage, incoming: Job[], known: Set<string>): HistoryPage {
-  const latest = new Set(incoming.map((job) => job.id));
-  const boundary = incoming[pageSize];
-  const jobs = previous.jobs.filter(
-    (job) =>
-      !known.has(job.id) ||
-      latest.has(job.id) ||
-      (boundary &&
-        (job.created_at < boundary.created_at ||
-          (job.created_at === boundary.created_at && job.id < boundary.id))),
-  );
-  const before =
-    previous.before && jobs.some((job) => job.id === previous.before) ? previous.before : undefined;
-  return mergePage({ jobs, before }, incoming);
-}
-
-export function mergePage(previous: HistoryPage, incoming: Job[], before?: string): HistoryPage {
-  // The extra row detects whether there is another page. Keep the furthest cursor
-  // when a background refresh overlaps jobs that have already been loaded.
-  if (before && before !== previous.before) return previous;
-  const index = new Map(previous.jobs.map((job) => [job.id, job]));
-  const next = incoming[pageSize];
-  const overlap = next && index.has(next.id);
-  const page = incoming.slice(0, pageSize);
-  for (const job of page) {
-    const known = index.get(job.id);
-    if (!known || known.seq < job.seq) index.set(job.id, job);
-  }
-  const jobs = [...index.values()].sort(
-    (a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id),
-  );
-  return {
-    jobs,
-    before: !before && overlap ? previous.before : next ? page.at(-1)?.id : undefined,
-  };
 }
 
 export function id() {

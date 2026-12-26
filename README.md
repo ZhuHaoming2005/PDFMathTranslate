@@ -59,6 +59,8 @@ The first warmup downloads models and fonts. For offline setup, run `pdftrans as
 
 Open [the local workspace](http://127.0.0.1:7860/), add a provider profile and confirm its endpoint and model. Select one or more PDFs and submit them. Each file gets a separate job with progress, warnings and usage. Download individual results or a batch ZIP.
 
+Enable **Data saver** above the job list before opening the reader. For each PDF over 2 MiB with range support it requests 16 KiB chunks. Smaller files and the fallback loader keep the default 32 KiB. This can reduce the initial download at the cost of extra requests. Both modes keep adjacent pages ready as you scroll. The setting stays in this browser.
+
 #### Command line
 
 If Ollama already serves `qwen3:8b` on this machine, save it as the default profile. These commands assume you have the example PDFs in your working directory.
@@ -89,7 +91,8 @@ The default output files are `paper.mono.pdf` and `paper.dual.pdf`. If either na
 | Change the bilingual layout | `--dual-layout alternating` | Alternate pages. The default is `side_by_side`. Add `--translation-first` to reverse the order. |
 | Translate selected pages | `--pages 1,3-5 --only-selected` | Page numbers start at 1. Omit `--only-selected` to keep other pages in the output. |
 | Preserve emphasis | `--ocr auto` (default) | Check bold, italic and color where the source provides evidence. Forced OCR disables rich-text translation. |
-| Reject incomplete translations | `--strict` | Withhold output on failed paragraphs, lost formulas or styles, wholly unchanged translations or incomplete verification. Term extraction failures remain warnings. |
+| Reject incomplete translations | `--strict` | Withhold output on failed paragraphs, lost formulas or styles, changed numeric values, wholly unchanged translations or incomplete verification. Term extraction failures and possible unit conversions remain warnings. |
+| Review warnings | Open job details | Browse affected source pages in groups of 20. Open a mapped page to compare it with its translation. Expand long lists of paragraph IDs as needed. |
 | Reduce repeated requests | Leave caching enabled | Reuse matching, verified translations. See [token usage](docs/tokens.md) for limits and optional compact JSON. |
 | Bypass local translation reuse | `--no-cache` | Skip translation and term caches for this job. Server file retention still applies. |
 

@@ -225,10 +225,102 @@ def test_endpoint_change_requires_review_and_does_not_read_old_secret(manager):
     with pytest.raises(ProfileChanged) as raised:
         manager.retry(original.id)
     assert raised.value.current["main"]["endpoint"] == new.endpoint
-    retry = manager.retry(original.id, confirm_change=True)
+    retry = manager.retry(
+        original.id, confirm_change=True, expected_profile_revision=raised.value.revision
+    )
     assert retry.profiles["main"]["model"] == "changed"
     assert retry.warnings[0].code == "profile_changed"
     assert "NEW_ENV" not in retry.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"temperature": 0.6},
+        {"max_tokens": 128},
+        {"context_tokens": 256},
+        {"compact_json": True},
+        {"json_mode": True},
+        {"thinking_mode": "enabled", "reasoning_effort": "high"},
+        {"api_version": "new"},
+        {"region": "other"},
+    ],
+)
+def test_model_options_cannot_change_silently_in_queue_or_retry(manager, setting, monkeypatch):
+    original = submit(manager)
+    manager.profiles.put("a", ProviderProfile(preset="deepseek", options=setting), KeyUpdate())
+    monkeypatch.setattr(manager.worker, "idle", True)
+    monkeypatch.setattr(
+        manager.worker, "send", lambda *args: pytest.fail("changed request dispatched")
+    )
+    manager._dispatch()
+    assert manager.db.get(original.id).error == "profile_changed"
+    with pytest.raises(ProfileChanged) as raised:
+        manager.retry(original.id)
+    retry = manager.retry(
+        original.id, confirm_change=True, expected_profile_revision=raised.value.revision
+    )
+    assert retry.profiles != original.profiles
+    assert "FIXTURE_KEY" not in retry.model_dump_json()
+
+
+def test_legacy_queued_job_requires_confirmed_retry(manager, monkeypatch):
+    job = submit(manager)
+    legacy = manager.db.update(
+        job, profiles={"main": ProviderProfile(preset="deepseek").identity()}
+    )
+    monkeypatch.setattr(manager.worker, "idle", True)
+    monkeypatch.setattr(manager.worker, "send", lambda *args: pytest.fail("unbound job dispatched"))
+    manager._dispatch()
+    assert manager.db.get(legacy.id).error == "profile_changed"
+    with pytest.raises(ProfileChanged) as raised:
+        manager.retry(legacy.id)
+    assert (
+        manager.retry(
+            legacy.id, confirm_change=True, expected_profile_revision=raised.value.revision
+        ).profiles
+        == job.profiles
+    )
+
+
+def test_term_snapshot_ignores_transport_but_requires_review_for_generation(manager):
+    manager.profiles.put("b", ProviderProfile(preset="ollama"), KeyUpdate())
+    options = manager.profiles.config.job_options({"extract_terms": True, "term_profile": "b"})
+    original = manager.cancel(manager.submit(BytesIO(PAYLOAD), "paper.pdf", options).id)
+    changed = ProviderProfile(preset="ollama", qps=1, concurrency=1, options={"http2": False})
+    manager.profiles.put("b", changed, KeyUpdate(action="replace", api_key_env="ROTATED"))
+    assert manager.retry(original.id).profiles == original.profiles
+    manager.profiles.put(
+        "b", ProviderProfile(preset="ollama", options={"temperature": 0.1}), KeyUpdate()
+    )
+    with pytest.raises(ProfileChanged) as error:
+        manager.retry(original.id)
+    assert error.value.previous["term"] != error.value.current["term"]
+    assert error.value.previous["main"] == error.value.current["main"]
+    manager.profiles.put(
+        "b", ProviderProfile(preset="ollama", options={"temperature": 0.4}), KeyUpdate()
+    )
+    with pytest.raises(ProfileChanged):
+        manager.retry(
+            original.id, confirm_change=True, expected_profile_revision=error.value.revision
+        )
+
+
+def test_retry_rechecks_profiles_after_copying_input(manager, monkeypatch):
+    from pdftrans.runtime import job_manager
+
+    original = manager.cancel(submit(manager).id)
+    save = job_manager.save_inputs
+
+    def copy_then_change(*args, **kwargs):
+        result = save(*args, **kwargs)
+        manager.profiles.put("a", ProviderProfile(preset="ollama"), KeyUpdate())
+        return result
+
+    monkeypatch.setattr(job_manager, "save_inputs", copy_then_change)
+    with pytest.raises(ProfileChanged):
+        manager.retry(original.id)
+    assert len(manager.db.jobs()) == 1
 
 
 def test_retry_rejects_same_size_content_change_and_keeps_reader_lease(manager):

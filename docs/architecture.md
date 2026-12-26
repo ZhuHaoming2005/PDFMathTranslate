@@ -61,11 +61,16 @@ The engine's `finish` event marks the end of file generation. The [verifier](../
 | Unchanged responses and no translated paragraphs | Warn with `translation_unchanged` | Fail |
 | Unknown structure, missing records or incomplete parts | `verification_incomplete` with `failed: null` | `verification_unavailable` and no output |
 | Engine reports lost formulas | Warn with `formula_lost` | Fail |
+| Changed printed quantities or repeated counts within a paragraph | Warn with `number_changed` | Fail |
+| Possible number localization, addition, omission or unit conversion | Warn with `number_review` | Same |
+| Insufficient evidence of translated text in the saved target region | Warn with `artifact_unverified` | Fail with `verification_unavailable` |
 | Expected emphasis missing or drawing instructions cannot be matched | Report affected IDs with `style_lost` | Fail |
 | Term extraction fails but main translation succeeds | Complete with `term_extraction_failed` | Same |
 | Valid empty term array | Complete without requiring a glossary file | Same |
 
-The stage records must cover exactly the selected source pages even if the output retains all pages. Local page numbers start at zero in each part. The verifier maps them back using the part size. Out-of-range or duplicate pages, missing or duplicate paragraph IDs on a page, and contradictory outcomes make verification incomplete. Paragraph IDs can repeat on different pages.
+The native adapter requests `styles`, `translation` and `typesetting` stage files only. The separate batch and term tracking files still provide cache evidence. The stage records must cover exactly the selected source pages even if the output retains all pages. Local page numbers start at zero in each part. The verifier maps them back using the part size. Out-of-range or duplicate pages, missing or duplicate paragraph IDs on a page, and contradictory outcomes make verification incomplete. Paragraph IDs can repeat on different pages.
+
+Numeric review compares printed values and repeated counts within one paragraph. It ignores style IDs and formula placeholders. Decimal separators, scientific notation and common English and Chinese magnitude words are normalized. Length, mass, volume and time are compared in base units. Equivalent conversions across units still request human review. A valid conversion cannot hide an independent substitution in the same paragraph. Warnings record only paragraph IDs. The local translation cache checks both individual and batch responses before reuse and admission.
 
 Strict mode checks execution, specific structural properties and file integrity. Review meaning, terminology and complex layouts manually. See [OCR](configuration.md#ocr) for image-only pages.
 
@@ -81,13 +86,19 @@ Strict mode checks execution, specific structural properties and file integrity.
 
 `page_map` records the location of the translated side. Full output includes retained pages. Selected-only output follows source order. Mono maps directly, side-by-side uses `left` or `right`, and alternating uses `translation_first` to choose page parity. The verifier checks counts, blank pages and original-side content and repairs bookmarks. The reader crops the translated half when needed and preserves the source page across view changes. The reader measures each visible sheet and synchronizes panes by page and fractional offset, including across changes in orientation. Uncertain maps disable synchronization.
 
-For reliably mapped pages with translated paragraphs, the verifier reopens the result and reads the target region in isolation. Graphics alone or text only on the source side produce `blank_artifact_page`, including with forced OCR. Blank pages, formula pages and unselected pages without translation records need no translated text.
+The verifier reopens the saved result and checks each reliable target region independently. It compares up to eight short in-memory fragments from translated runs with painted text in reading order and tests local contrast in bounded rendered clips. A page number alone, invisible OCR text or graphics on the source side cannot establish a visible translation. Clearly blank targets produce `blank_artifact_page`. Ambiguous text or geometry triggers review. This sampling checks for visible output and cannot prove every glyph survived. Blank pages, formula pages and unselected pages without translation records need no translated text.
+
+When restoring gaps in split output, the worker retains the source resource map through the last insertion. [Internal navigation](../src/pdftrans/engine/babeldoc/links.py) is repaired after the final page order is known, including in unsplit output. [Raw annotation arrays](../src/pdftrans/engine/babeldoc/compatibility/annotations.py) retain null coordinates, zoom and fit modes for direct and resolved named destinations. A missing horizontal position in a side-by-side XYZ target anchors to the clicked pane. Links to intentionally omitted pages are dropped. The repair retains matching annotations, restores HTTP, HTTPS and mail links, reuses page transforms and checks cancellation in small groups. Unresolved pages are reported in `links_incomplete`. The repair uses source geometry and cannot relocate a link to follow a reflowed word. Unsupported actions and arbitrary annotations have no preservation guarantee.
 
 ## Concurrency, failures and reconnection
 
 The worker reserves one thread for documents and two for connection tests and cache operations. Tests share the document quota. State, progress and usage belong to each attempt. Before returning a result the worker takes a locked snapshot of usage and the first fatal error and sends it first.
 
 The worker and async SDK [progress buffer](../src/pdftrans/runtime/progress.py) merges consecutive updates for the same stage and holds up to 64 entries. An empty-to-nonempty transition triggers a notification. Final results travel separately. Database transactions and event sequences make terminal states replayable.
+
+Each workspace keeps immutable compact job snapshots keyed by job ID and event sequence, bounded by 512 entries and 4 MiB of serialized data. List queries read ordered keys, load missing rows in groups under the writer lock and project JSON after releasing it. Updates and deletion evict older entries. Detail and event requests still use full snapshots. File leases use the live database row without constructing page mappings, then recheck expiry, publication and file size.
+
+The workspace polls the list and any open terminal detail with separate conditional GETs. An unchanged ordered sequence of job IDs and versions avoids snapshot loading and serialization. A changed response gets its validator from the actual rows returned. Changing the query, role or workspace invalidates the validator. A detail remains independently refreshable even after it leaves the first page.
 
 - Main and term bridges have independent counters. Capability checks send no requests. Presets describe protocol differences. Adapters prepare payloads without credentials. Clients reuse `httpx.Client` instances by connection settings and add authentication to a fresh request at send time.
 - Terms, main translation, fallback, retries and profile tests share one quota manager per worker. Each attempt obtains a rate token and concurrency permit, briefly locks to check cancellation and fatal errors, then registers the request. Network I/O runs outside the lock. Backoff releases the permit. HTTP 429 pauses the group. Reported usage counts even when validation fails. Unconfirmed requests after timeout or forced termination remain separate.

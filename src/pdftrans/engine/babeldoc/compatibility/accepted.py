@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pdftrans.storage.cache import TwoTierCache
+from pdftrans.translators.numbers import number_issue
 from pdftrans.translators.pipeline import Resources, TranslationPipeline
 from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import TranslateRequest, TranslateResponse, TranslationError
@@ -70,6 +71,10 @@ def _restore(request: TranslateRequest, packed: str, cache: TwoTierCache, epoch:
             if generation != epoch or not text or digest(text).hex() != target[1]:
                 return None
             rows[index] = text
+        # Older caches can contain responses admitted before numeric review.
+        inputs = json.loads(request.input_parts()[1])
+        if any(number_issue(item["input"], text) for item, text in zip(inputs, rows, strict=True)):
+            return None
         reply = [{"id": i, "output": text} for i, text in enumerate(rows)]
         return validate(request, TranslateResponse(json.dumps(reply, ensure_ascii=False)))
     except (*BAD_DATA, TranslationError, OSError, sqlite3.Error):
@@ -133,6 +138,7 @@ class _Candidate:
             or digest(paragraph["input"]) != self.rows[index].source
             or not paragraph["output"].strip()
             or paragraph["input"].strip() == paragraph["output"].strip()
+            or number_issue(paragraph["input"], paragraph["output"])
         ):
             return False
         row = self.rows[index]

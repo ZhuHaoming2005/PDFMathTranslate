@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Pencil, Trash2, Zap, Globe, Database, LoaderCircle } from "lucide-react";
 import { api, ApiError, formatSize, type Profile, type Profiles, type ProviderList } from "./api";
@@ -33,6 +33,7 @@ export function ProfileEditor({
 }) {
   const { t } = useTranslation();
   const confirm = useConfirm();
+  const contextHint = useId();
   const existing = profiles[name];
   const [provider, setProvider] = useState(existing?.provider || "openai_compatible");
   const [preset, setPreset] = useState(existing ? existing.preset || "" : "openai");
@@ -334,17 +335,21 @@ export function ProfileEditor({
                   placeholder={t("auto")}
                 />
               </label>
-              <label>
-                {t("contextTokens")}
-                <input
-                  type="number"
-                  name="context_tokens"
-                  min={1}
-                  max={10000000}
-                  defaultValue={useOld ? (existing.options.context_tokens ?? "") : ""}
-                  placeholder={t("inherit")}
-                />
-              </label>
+              <div>
+                <label>
+                  {t("contextTokens")}
+                  <input
+                    type="number"
+                    name="context_tokens"
+                    aria-describedby={contextHint}
+                    min={1}
+                    max={10000000}
+                    defaultValue={useOld ? (existing.options.context_tokens ?? "") : ""}
+                    placeholder={t("inherit")}
+                  />
+                </label>
+                <small id={contextHint}>{t("contextBudget")}</small>
+              </div>
             </div>
             {isLLM && (
               <div className="two">

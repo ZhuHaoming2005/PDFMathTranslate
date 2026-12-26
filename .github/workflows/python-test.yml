@@ -57,6 +57,7 @@ jobs:
           uv run --locked ruff check .
           uv run --locked ruff format --check .
           uv run --locked pyright
+          uv run --locked pyright --pythonplatform Windows
           npm --prefix web run format:check
           npm --prefix web test
       - name: Check native OCR, recovery and repeated execution

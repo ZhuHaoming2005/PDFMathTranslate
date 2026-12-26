@@ -117,10 +117,20 @@ def execute(
         )
         issues, error = adjudicate(summary, options.strict, tracker.term_error)
         warnings.extend(issues)
+        if tracker.context_exceeded and summary.failed_ids:
+            warnings.append(JobWarning(code="context_length"))
+            if error == "translation_failed":
+                error = "context_length"
         if error:
             raise TranslationError(error)
+        # Stage coverage alone cannot certify a PDF that failed its final check.
+        stage_verified = summary.verified
+        summary.verified = False
         manifest, mapping = verify_artifacts(
             job, result, warnings, selection, tracker.check, styles
+        )
+        summary.verified = stage_verified and not any(
+            issue.code == "artifact_unverified" for issue in warnings
         )
         if styles.lost:
             summary.style_issues = sorted(styles.lost)

@@ -12,11 +12,11 @@ from collections import Counter
 from pathlib import Path
 
 import pymupdf
-import tiktoken
 
 from pdftrans import AppConfig, DirectRunner, ProviderProfile
 from pdftrans.engine.babeldoc.assets import diagnostics
 from pdftrans.runtime.process_tree import configure_pdf_helpers
+from pdftrans.translators.context import offline_encoding
 from pdftrans.translators.types import TranslateRequest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,12 +39,10 @@ class Meter(Scenario):
         self.extract_terms = extract_terms
         # Use the vocabulary shipped with the verified offline bundle. Refuse
         # to let the tokenizer fetch a missing or damaged file over the network.
-        directory = Path(diagnostics()["assets"]) / "tiktoken"
-        vocab = directory / "fb374d419588a4632f3f557e76b4b70aebbca790"
-        expected = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
-        if not vocab.is_file() or hashlib.sha256(vocab.read_bytes()).hexdigest() != expected:
+        diagnostics()  # Initialize the same asset cache as the engine.
+        self.encoding = offline_encoding()
+        if self.encoding is None:
             raise ValueError("Restore the BabelDOC offline assets before benchmarking.")
-        self.encoding = tiktoken.get_encoding("o200k_base")
 
     def count(self, text):
         return len(self.encoding.encode_ordinary(text))

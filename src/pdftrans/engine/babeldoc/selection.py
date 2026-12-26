@@ -43,18 +43,39 @@ def restore_pages(
     copies = 2 if alternating else 1
     if output.page_count != len(selection.pages) * copies:
         raise TranslationError("page_count_mismatch")
+    remaining = (original.page_count - len(selection.pages)) * copies
     for index in range(original.page_count):
         if index + 1 in selection.pages:
             continue
         check()
         if kind == "mono" or alternating:
             for _ in range(copies):
-                output.insert_pdf(original, from_page=index, to_page=index, start_at=index * copies)
+                # Keep MuPDF's resource map across insertions. A shared font
+                # or image should be copied once even across disjoint ranges.
+                remaining -= 1
+                output.insert_pdf(
+                    original,
+                    from_page=index,
+                    to_page=index,
+                    start_at=index * copies,
+                    final=not remaining,
+                )
             continue
         source = original[index]
         width, height = source.rect.width, source.rect.height
         page = output.new_page(pno=index, width=2 * width, height=height)
         if source.get_contents():
-            for x in (0, width):
-                page.show_pdf_page(pymupdf.Rect(x, 0, x + width, height), original, index)
+            # A Form XObject does not inherit the source page's /Rotate.
+            # Read its unrotated crop box and place the rotation on the form.
+            rotation = source.rotation
+            if rotation:
+                source.set_rotation(0)
+            try:
+                for x in (0, width):
+                    page.show_pdf_page(
+                        pymupdf.Rect(x, 0, x + width, height), original, index, rotate=-rotation
+                    )
+            finally:
+                if rotation:
+                    source.set_rotation(rotation)
     output.saveIncr()

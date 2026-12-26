@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import zipfile
@@ -30,7 +31,7 @@ from pdftrans.engine.models import Status
 from pdftrans.runtime.job_manager import Expired
 from pdftrans.server.deps import Services, admin
 from pdftrans.storage.outputs import artifact_filename
-from pdftrans.storage.state_db import Job
+from pdftrans.storage.state_db import Job, JobInfo
 from pdftrans.translators.types import UsageBreakdown
 
 router = APIRouter(tags=["jobs"])
@@ -67,35 +68,73 @@ async def submit(
     )
 
 
-@router.get("/jobs")
+def _validators(
+    request: Request, services: Services, versions: list[tuple[str, int]]
+) -> dict[str, str]:
+    identity = (
+        services.manager.db.instance_id,
+        request.state.principal.role,
+        request.url.path,
+        request.url.query,
+        versions,
+    )
+    digest = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+    return {"ETag": f'W/"{digest}"', "Vary": "Authorization, Cookie"}
+
+
+def _unchanged(request: Request, headers: dict[str, str]) -> bool:
+    tag = headers["ETag"].removeprefix("W/")
+    return any(
+        item.strip().removeprefix("W/") in {"*", tag}
+        for item in request.headers["if-none-match"].split(",")
+    )
+
+
+@router.get("/jobs", response_model=list[Job], responses={304: {"description": "Unchanged"}})
 def jobs(
+    request: Request,
+    response: Response,
     services: Services,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     batch_id: str | None = None,
     before_id: str | None = None,
     before_created_at: Annotated[float | None, Query(allow_inf_nan=False)] = None,
     compact: bool = False,
-) -> list[Job]:
+) -> list[Job] | Response:
     if before_created_at is not None and before_id is None:
         raise HTTPException(422, "missing_before_id")
-    entries = services.manager.db.jobs(
-        limit=limit, batch_id=batch_id, before_id=before_id, before_created_at=before_created_at
+    db = services.manager.db
+    if "if-none-match" in request.headers:
+        versions = db.job_versions(limit, batch_id, before_id, before_created_at)
+        headers = _validators(request, services, versions)
+        if _unchanged(request, headers):
+            return Response(status_code=304, headers=headers)
+    entries = db.jobs(
+        limit=limit,
+        batch_id=batch_id,
+        before_id=before_id,
+        before_created_at=before_created_at,
+        compact=compact,
     )
-    if compact:
-        for entry in entries:
-            entry.page_map.clear()
-            for warning in entry.warnings:
-                warning.paragraphs.clear()
-            entry.summary.failed_ids.clear()
-            entry.summary.unchanged_ids.clear()
-            entry.summary.style_issues.clear()
-            entry.summary.formula_issues.clear()
+    # A writer may have advanced since the conditional read. Tag exactly what we serve.
+    response.headers.update(_validators(request, services, [(row.id, row.seq) for row in entries]))
     return entries
 
 
-@router.get("/jobs/{job_id}")
-def job(job_id: str, services: Services) -> Job:
-    return services.manager.db.get(job_id)
+@router.get("/jobs/{job_id}", response_model=Job, responses={304: {"description": "Unchanged"}})
+def job(job_id: str, request: Request, response: Response, services: Services) -> Job | Response:
+    db = services.manager.db
+    if "if-none-match" in request.headers:
+        headers = _validators(request, services, [db.job_version(job_id)])
+        if _unchanged(request, headers):
+            return Response(status_code=304, headers=headers)
+    entry = db.get(job_id)
+    response.headers.update(_validators(request, services, [(entry.id, entry.seq)]))
+    return entry
+
+
+def _require_job(job_id: str, services: Services) -> None:
+    services.manager.db.job_version(job_id)
 
 
 @router.delete(
@@ -121,18 +160,22 @@ def retry(
     request: Request,
     services: Services,
     confirm_change: bool = False,
+    expected_profile_revision: str | None = None,
     idempotency_key: Annotated[str | None, Header()] = None,
 ) -> Job:
     return services.manager.retry(
         job_id,
         confirm_change=confirm_change,
+        expected_profile_revision=expected_profile_revision,
         scope=request.state.principal.role,
         key=idempotency_key,
     )
 
 
 @router.get(
-    "/jobs/{job_id}/events", response_class=EventSourceResponse, dependencies=[Depends(job)]
+    "/jobs/{job_id}/events",
+    response_class=EventSourceResponse,
+    dependencies=[Depends(_require_job)],
 )
 async def events(
     job_id: str, services: Services, last_event_id: Annotated[int | None, Header(ge=0)] = None
@@ -141,7 +184,7 @@ async def events(
         yield ServerSentEvent(id=str(snapshot["seq"]), data=snapshot)
 
 
-def _leased_artifact(job_id: str, kind: str, services: Services) -> Iterator[tuple[Job, Path]]:
+def _leased_artifact(job_id: str, kind: str, services: Services) -> Iterator[tuple[JobInfo, Path]]:
     manager = services.manager
     artifact = manager.lease_artifact(job_id, kind)
     try:
@@ -150,7 +193,7 @@ def _leased_artifact(job_id: str, kind: str, services: Services) -> Iterator[tup
         manager.workspace.release(job_id)
 
 
-def _name(job: Job, kind: str) -> str:
+def _name(job: JobInfo, kind: str) -> str:
     stem = re.sub(r"[^\w .()-]", "_", Path(job.filename).stem).strip(". ") or "document"
     return artifact_filename(stem, kind)
 
@@ -159,7 +202,7 @@ def _name(job: Job, kind: str) -> str:
 @router.get("/jobs/{job_id}/artifacts/{kind}", response_class=FileResponse)
 def download(
     kind: str,
-    artifact: Annotated[tuple[Job, Path], Depends(_leased_artifact, scope="request")],
+    artifact: Annotated[tuple[JobInfo, Path], Depends(_leased_artifact, scope="request")],
     inline: bool = False,
 ):
     # The dependency owns the lease through construction, transfer and disconnect.
@@ -184,7 +227,7 @@ class BatchSummary(BaseModel):
 @router.get("/batches/{batch_id}")
 def batch(batch_id: str, services: Services) -> BatchSummary:
     manager = services.manager
-    jobs = manager.db.jobs(batch_id=batch_id)
+    jobs = manager.db.jobs(batch_id=batch_id, compact=True)
     if not jobs:
         raise KeyError(batch_id)
     statuses: dict[Status, int] = {}
@@ -265,7 +308,7 @@ def archive(batch_id: str, services: Services):
     manager = services.manager
     entries: list[_Entry] = []
     with ExitStack() as leases:
-        for job in manager.db.jobs(batch_id=batch_id):
+        for job in manager.db.jobs(batch_id=batch_id, compact=True):
             if not manager.available(job):
                 continue
             # Validate a whole job before sending headers. Release its leases as

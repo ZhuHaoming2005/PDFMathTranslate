@@ -1,5 +1,6 @@
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
+import { preference, savePreference } from "./preferences";
 
 const copy: Record<string, [string, string]> = {
   workspace: ["翻译工作台", "Workspace"],
@@ -46,8 +47,8 @@ const copy: Record<string, [string, string]> = {
   off: ["关闭", "Off"],
   on: ["开启", "On"],
   ocrNote: [
-    "强制开启会关闭富文本翻译。纯扫描件需要本地 OCR 语言包。",
-    "On disables rich text. Image-only scans require local OCR language data.",
+    "纯扫描件需要本地 OCR 语言包。自动模式下，普通任务会保留混合文档中未识别出文字的图片页并提示复核。强制开启会关闭富文本翻译。",
+    "Scans require local OCR language data. In non-strict Auto mode, image pages with no recognized words in mixed documents are kept for review. On disables rich text.",
   ],
   strict: ["严格核验", "Strict verification"],
   strictTip: [
@@ -116,8 +117,8 @@ const copy: Record<string, [string, string]> = {
   unconfirmed: ["未确认用量", "Unconfirmed requests"],
   keepUntil: ["文件保留至", "Files available until"],
   confirmRetry: [
-    "端点或模型已更改。确认使用新配置重新发送文档？",
-    "Endpoint or model changed. Send the document to the new configuration?",
+    "翻译服务、模型或请求参数已更改。确认使用新配置重新发送文档？",
+    "The provider, model or request settings changed. Resend the document with the new settings?",
   ],
   admin: ["本机管理员", "Local admin"],
   member: ["成员", "Member"],
@@ -147,6 +148,10 @@ const copy: Record<string, [string, string]> = {
   retryBudget: ["重试预算（秒）", "Retry budget (seconds)"],
   quotaGroup: ["共享配额组", "Shared quota group"],
   contextTokens: ["上下文限制（tokens）", "Context limit (tokens)"],
+  contextBudget: [
+    "按本地 o200k_base 估算。聊天请求预留 8 个 token 和实际发送的输出上限（含 Anthropic 默认值 4096）。未发送上限时不额外预留，服务端计数可能不同。",
+    "Local o200k_base estimate. Chat requests reserve 8 tokens plus the output limit sent, including Anthropic’s default of 4096. No extra output is reserved when omitted. Provider counts may differ.",
+  ],
   maxTokens: ["输出上限（tokens）", "Output limit (tokens)"],
   temperature: ["采样温度", "Temperature"],
   http2: ["端点支持时使用 HTTP/2", "Use HTTP/2 when available"],
@@ -217,6 +222,18 @@ const copy: Record<string, [string, string]> = {
   compare: ["双栏同步", "Compare"],
   source: ["原文", "Original"],
   pageNumber: ["当前页码", "Page number"],
+  reviewPage: ["复核原文第 {{page}} 页", "Review source page {{page}}"],
+  warningPages: ["共 {{count}} 页", "{{count}} pages"],
+  warningParagraphs: ["查看 {{count}} 个段落编号", "Show {{count}} paragraph IDs"],
+  firstGroup: ["首组复核页", "First review group"],
+  previousGroup: ["上一组复核页", "Previous review group"],
+  nextGroup: ["下一组复核页", "Next review group"],
+  lastGroup: ["末组复核页", "Last review group"],
+  lowBandwidth: ["省流量阅读", "Data saver"],
+  lowBandwidthHint: [
+    "对支持分段读取且大于 2 MiB 的 PDF 使用 16 KiB 分块（默认 32 KiB）。首屏流量可能减少，请求次数可能增加。",
+    "Use 16 KiB chunks for PDFs over 2 MiB with range support (default 32 KiB). This can reduce initial data use and increase request count.",
+  ],
   previous: ["上一页", "Previous page"],
   next: ["下一页", "Next page"],
   zoomIn: ["放大", "Zoom in"],
@@ -238,9 +255,26 @@ const copy: Record<string, [string, string]> = {
     "Rich text could not be preserved or verified in some paragraphs",
   ],
   untranslated_scans: ["未翻译的扫描页", "Untranslated scans"],
+  number_changed: [
+    "译文的数值或重复次数与原文不一致",
+    "Numbers or their occurrence counts changed in translation",
+  ],
+  number_review: [
+    "请复核数字增减、单位或写法变化",
+    "Check added or missing numbers, unit conversions and localized number formats",
+  ],
+  links_incomplete: ["部分文内跳转无法恢复", "Some internal links could not be restored"],
+  sparse_text: [
+    "图像占比较高且可提取文字较少，请检查是否漏译",
+    "Image-heavy pages with little selectable text. Check for missing translations",
+  ],
   no_text_layer: ["未找到文字层，请尝试自动 OCR", "No text layer. Try automatic OCR."],
   ocr_data_unavailable: ["缺少源语言的本地 OCR 数据", "Missing local OCR data for the source language"],
   mapping_unavailable: ["页码映射无法确认，已关闭同步", "Page mapping unavailable. Sync disabled."],
+  artifact_unverified: [
+    "以下页的译文区域无法核验",
+    "Translation pane could not be verified for these pages",
+  ],
   login_rate_limited: ["登录尝试过多，请稍后重试", "Too many login attempts. Try again in a minute."],
   invalid_request: ["请检查选项、页码和服务配置", "Check your options, page selection and provider."],
   invalid_pdf: ["无法读取该 PDF", "Cannot read this PDF"],
@@ -272,7 +306,7 @@ const copy: Record<string, [string, string]> = {
     "Could not publish files. Check free disk space.",
   ],
   inputs_missing: ["原始文件缺失或已更改", "Input files are missing or have changed."],
-  profile_changed: ["服务端点或模型已更改", "Provider endpoint or model changed."],
+  profile_changed: ["翻译服务、模型或请求参数已更改", "Provider, model or request settings changed."],
   profile_exists: [
     "服务名称已存在，请编辑原服务或使用新名称",
     "This name is in use. Edit the existing provider or choose another name.",
@@ -353,8 +387,7 @@ export const languages: Record<string, string> = {
 };
 const translations = (index: number) =>
   Object.fromEntries(Object.entries(copy).map(([k, v]) => [k, v[index]]));
-const initial =
-  localStorage.getItem("pdftrans-locale") || (navigator.language.startsWith("zh") ? "zh" : "en");
+const initial = preference("locale") || (navigator.language.startsWith("zh") ? "zh" : "en");
 void i18next.use(initReactI18next).init({
   lng: initial,
   fallbackLng: "en",
@@ -364,6 +397,6 @@ void i18next.use(initReactI18next).init({
 document.documentElement.lang = initial;
 i18next.on("languageChanged", (lang) => {
   document.documentElement.lang = lang;
-  localStorage.setItem("pdftrans-locale", lang);
+  savePreference("locale", lang);
 });
 export default i18next;

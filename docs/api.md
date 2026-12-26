@@ -70,6 +70,8 @@ Jobs typically progress from `queued` to `running` and then `completed` or `fail
 
 For validation failures, a 422 response may include an `errors` array with `field` and `code` for up to ten issues. Submitted values are omitted.
 
+`GET /jobs` and `GET /jobs/{job_id}` return an `ETag`. While the same view is open, send that value in `If-None-Match` on the next GET of the same URL. On 304 keep the previous data and skip JSON parsing. On 200 replace both the snapshot and the tag. A deleted detail returns 404. Tags are scoped to the workspace instance, role, path and query, including filters and cursors. Responses retain `Cache-Control: no-store`. Keep the tag only with its view and discard it at logout.
+
 A `null` value in `summary.failed` means verification was incomplete. Inspect `summary.failed_ids` and `warnings` for failed paragraphs or missing evidence. `usage` separates `main`, `term`, `fallback` and `retry` requests and includes `unknown_usage` and `cache_hits`. Missing provider token or character counts prevent an accurate cost calculation.
 
 `cache_hits` counts local callbacks satisfied by reuse. A batch counts once, regardless of paragraph count. The provider's `cached_tokens` is a separate metric. With `no_cache=true`, local translation and term reuse stop, but the provider may still report cached input. See [reading usage](tokens.md#reading-usage).
@@ -77,6 +79,12 @@ A `null` value in `summary.failed` means verification was incomplete. Inspect `s
 `summary.style_issues`, `summary.formula_issues` and `summary.unchanged_ids` identify paragraphs with missing styles, missing formulas and unchanged responses. For example, `0:3:8` means part zero, source page three, paragraph eight. Unchanged proper names count as `skipped`. Unchanged responses with no translated paragraphs trigger `translation_unchanged`. Normal mode may return files with warnings such as `style_lost` or `formula_lost`. Strict mode returns `failed` with an empty output manifest in these cases. Forced `ocr=on` disables rich-text translation and its checks.
 
 Each output entry has `kind`, `filename`, `size` and `pages`. The mapping `{"source_page":3,"artifact_kind":"dual","artifact_page":2,"side":"right"}` places the translation of source page three on the right of bilingual page two. The reader offers independent views when it cannot synchronize pages reliably. A valid `Range: bytes=0-131071` request returns 206. An unsatisfiable range returns 416. Downloads hold a file lease that extends briefly after each read.
+
+`summary.number_issues` identifies paragraphs with changed numbers or repeated counts. Strict mode rejects these with `number_changed`. `summary.number_reviews` lists possible conversions, localized forms, additions or omissions that need a human decision. They generate `number_review` in either mode. Numeric checks compare quantities within each paragraph. They cannot verify mathematical equivalence or detect every change in meaning.
+
+Warnings can carry one-based source `pages` and paragraph IDs in `paragraphs`. A warning with pages includes `page_count` and `page_ranges` in both the full job and compact list. The preview contains up to four inclusive `[first, last]` pairs, for example `[[1, 9], [15, 15]]`. If their lengths sum to less than `page_count`, the preview is truncated. Fetch the full job for the complete `pages` and `paragraphs` arrays. The reader links warnings only to exact, mapped source pages.
+
+`mapping_unavailable` disables synchronization for the affected output. The remaining pages still undergo text checks. If the expected translation cannot be confirmed in the saved target region, normal mode reports `artifact_unverified` and `summary.verified=false`. Strict mode fails with `verification_unavailable`. A definitely empty target on a page requiring text fails in both modes.
 
 ### Deleting a job
 
@@ -88,7 +96,9 @@ Deletion removes the record, its events, usage and idempotency binding. It also 
 
 Generate a new `Idempotency-Key` for each intentional retranslation. If the response is lost, repeat the request with the same source job ID and key. A committed retry returns the existing job even after the original expires. A new retry requires a valid original. Reusing an upload key or a retry key for another job returns 409. Without a key, each successful retry creates a job.
 
-If the endpoint or model changed, the server returns 409 with `previous` and `current`. Review the change before repeating the request with the same key and `?confirm_change=true`. The browser keeps pending keys in the current workspace until a refresh. After refreshing, check the job history first.
+The job captures the main and active term profile identities, presets, generation options and context limits. A change before dispatch stops the job with `profile_changed`. Credentials, quotas, timeouts, retries and HTTP transport settings remain live.
+
+Retry returns 409 with `previous`, `current` and an opaque `profile_revision` when the settings differ or the original snapshot is incomplete. After reviewing `current`, repeat the request with the same `Idempotency-Key` and `?confirm_change=true&expected_profile_revision=<profile_revision>`. A missing or stale revision requires fresh confirmation. If settings change again, display the latest 409 before proceeding. A request already committed under that key returns its existing job, even after a later profile edit. The browser keeps pending keys until a reload. After reloading, check job history first.
 
 Missing resources return 404, expired files 410, oversized requests 413 and invalid parameters 422.
 

@@ -13,6 +13,26 @@ from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import BATCH_INPUT
 
 
+def test_old_batch_with_changed_numbers_is_a_miss(tmp_path):
+    from pdftrans.engine.babeldoc.compatibility.accepted import _restore
+    from pdftrans.translators.types import TranslateRequest
+
+    source = [{"id": 0, "input": "128 samples <style id='2'>in 24 seconds</style>"}]
+    request = TranslateRequest(BATCH_INPUT + "\n" + json.dumps(source), "en", "zh-CN", "llm")
+    resources = Resources(tmp_path / "cache")
+    try:
+        packed = json.dumps(["182 个样本<style id='2'>用时 42 秒</style>"])
+        assert _restore(request, packed, resources.cache, 0) is None
+        good = json.dumps(["128 个样本<style id='2'>用时 24 秒</style>"])
+        assert _restore(request, good, resources.cache, 0) is not None
+        source[0]["input"] = "2 million participants"
+        request = TranslateRequest(BATCH_INPUT + "\n" + json.dumps(source), "en", "zh-CN", "llm")
+        assert _restore(request, json.dumps(["2万名参与者"]), resources.cache, 0) is None
+        assert _restore(request, json.dumps(["200万名参与者"]), resources.cache, 0) is not None
+    finally:
+        resources.close()
+
+
 @pytest.fixture
 def batch(tmp_path):
     rows = ["A <style id='1'>word</style>", "A formula {v2}"]
@@ -94,6 +114,17 @@ def test_duplicate_tracking_fields_never_authorize_a_batch_replay(batch, tmp_pat
         data.replace('"has_error": false', '"has_error": true, "has_error": false')
     )
     memory.commit(tmp_path)
+    assert batch.cache.stats()["entries"] == 0
+
+
+def test_changed_number_in_accepted_row_prevents_admission(batch, tmp_path):
+    prompt = batch.prompt.replace("A formula", "128 examples")
+    pending = batch.run(prompt)
+    batch.paragraphs[1]["input"] = "128 examples {v2}"
+    for paragraph in batch.paragraphs:
+        paragraph["llm_translate_trackers"][0]["input"] = prompt
+    batch.evidence.write_text(json.dumps(batch.tracking))
+    pending.commit(tmp_path)
     assert batch.cache.stats()["entries"] == 0
 
 

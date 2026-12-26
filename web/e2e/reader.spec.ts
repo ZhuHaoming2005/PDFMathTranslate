@@ -1,8 +1,20 @@
 import { test, expect, type CDPSession } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 async function rendererRSS(session: CDPSession) {
   const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+  if (process.platform !== "linux") {
+    const ids = processInfo.filter((p) => p.type === "renderer").map((p) => String(p.id));
+    const script = fileURLToPath(new URL("../../tests/renderer_rss.py", import.meta.url));
+    return Number(
+      execFileSync(process.env.PDFTRANS_PYTHON || "python", [script, ...ids], {
+        encoding: "utf8",
+        windowsHide: true,
+      }),
+    );
+  }
   let total = 0;
   for (const { type, id } of processInfo) {
     if (type !== "renderer") continue;
@@ -21,7 +33,6 @@ test("first frame and streaming two full PDFs with large images", async ({
   request,
   browser,
 }, info) => {
-  test.skip(!process.env.PDFTRANS_LARGE || process.platform !== "linux", "Linux benchmark with /proc");
   const created = await request.post("/fixture/large", { timeout: 45000 });
   expect(created.ok()).toBe(true);
   const source = await created.json();
@@ -38,6 +49,11 @@ test("first frame and streaming two full PDFs with large images", async ({
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
   await cdp.send("Performance.enable");
   const requests = new Set<string>();
+  const initialRanges: string[] = [];
+  page.on("request", (request) => {
+    const range = request.headers().range;
+    if (request.url().includes("/artifacts/") && range?.startsWith("bytes=0-")) initialRanges.push(range);
+  });
   let bytes = 0,
     ranges = 0,
     fullResponses = 0,
@@ -54,6 +70,8 @@ test("first frame and streaming two full PDFs with large images", async ({
     totalBytes += dataLength;
   });
   await page.goto("/tools/pdf/");
+  const dataSaver = page.getByRole("checkbox", { name: "省流量阅读" });
+  await expect(dataSaver).not.toBeChecked();
   const button = page
     .locator(".job")
     .filter({ hasText: "observations.pdf" })
@@ -74,6 +92,7 @@ test("first frame and streaming two full PDFs with large images", async ({
   const initialBytes = bytes;
   const all = totalBytes - existing;
   expect(ranges).toBeGreaterThan(0);
+  expect(initialRanges).toEqual(["bytes=0-32767", "bytes=0-32767"]);
   expect(fullResponses).toBe(0);
   expect(initialBytes).toBeGreaterThan(0);
   expect(initialBytes).toBeLessThan((translated + source.bytes) * 0.65);
@@ -117,13 +136,24 @@ test("first frame and streaming two full PDFs with large images", async ({
     peak_page_js_heap: peakHeap,
     max_canvases: maxCanvases,
   };
-  console.log("reader measurement", JSON.stringify(report));
   writeFileSync(info.outputPath("reader.json"), JSON.stringify(report, null, 2) + "\n");
   await page.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(page.locator("canvas")).toHaveCount(0);
   expect(peakRSS).toBeGreaterThan(0);
   await system.detach();
   await cdp.detach();
+
+  await dataSaver.check();
+  await page.reload();
+  await expect(dataSaver).toBeChecked();
+  initialRanges.length = 0;
+  await button.click();
+  await expect(page.locator(".pane [data-page='1'] canvas[data-rendered=true]")).toHaveCount(2, {
+    timeout: 20000,
+  });
+  expect(initialRanges).toEqual(["bytes=0-16383", "bytes=0-16383"]);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("canvas")).toHaveCount(0);
 
   // Some reverse proxies strip the first Range header. Fall back to the built-in
   // URL loader without keeping the abandoned transport or its canvases alive.

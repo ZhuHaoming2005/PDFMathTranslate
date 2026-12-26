@@ -29,9 +29,9 @@ def build_launchers(folder: Path) -> None:
         output = folder / f"{label} pdfTrans.exe"
         flags = ["-DSTOP_SERVER"] if label == "Stop" else []
         if sys.platform == "win32":
-            # clang-cl finds the Windows SDK and Visual Studio installation on the runner.
+            # A Visual Studio developer shell may have MSVC without LLVM.
             cmd = [
-                "clang-cl",
+                "clang-cl" if shutil.which("clang-cl") else "cl.exe",
                 "/O1",
                 "/MT",
                 *flags,

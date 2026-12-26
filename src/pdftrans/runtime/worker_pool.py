@@ -10,9 +10,8 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from multiprocessing.connection import Connection
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pdftrans.config.models import ProviderProfile
 from pdftrans.engine.models import Execution, JobEvent, Result
@@ -31,6 +30,15 @@ class Message:
     job_id: str = ""
     attempt: int = 0
     data: Any = None
+
+
+class Connection(Protocol):
+    """Operations common to Windows PipeConnection and POSIX Connection."""
+
+    def send(self, obj: Message) -> None: ...
+    def recv(self) -> Message: ...
+    def poll(self, timeout: float | None = 0.0) -> bool: ...
+    def close(self) -> None: ...
 
 
 def _operation(resources: Resources, command: str, profile: ProviderProfile | None):

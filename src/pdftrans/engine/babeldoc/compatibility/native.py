@@ -19,15 +19,29 @@ def supports_captures() -> bool:
 
 
 @cache
-def tracked_config():
+def capture_config():
     """Load the engine lazily and retain only the subclass between jobs."""
     from babeldoc.format.pdf.translation_config import TranslationConfig
 
-    if not callable(getattr(TranslationConfig, "cleanup_part_working_dir", None)):
-        # No reliable per-part evidence. Never synthesize missing cache records.
-        return TranslationConfig
+    class RequiredStages(TranslationConfig):
+        def get_stage_capture_file_path(self, stage: str):
+            # These are the only stages read by style hints, verification and
+            # typesetting. Translation tracking and term evidence are separate.
+            if stage in {"parser", "scan", "layout", "paragraph"}:
+                return None
+            return super().get_stage_capture_file_path(stage)
 
-    class TrackedParts(TranslationConfig):
+    return RequiredStages
+
+
+@cache
+def tracked_config():
+    config = capture_config()
+    if not callable(getattr(config, "cleanup_part_working_dir", None)):
+        # No reliable per-part evidence. Never synthesize missing cache records.
+        return config
+
+    class TrackedParts(config):
         # BabelDOC 0.8.2 discards each part before returning the final PDF.
         # Inspect the evidence in place and preserve its normal cleanup.
         def cleanup_part_working_dir(self, part_index: int):
