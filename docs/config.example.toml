@@ -17,7 +17,7 @@ term_profile = "qwen-mini"
 provider = "openai_compatible"
 preset = "deepseek"
 model = "deepseek-flash"
-api_key_env = "DEEPSEEK_API_KEY"
+# api_key = "your-deepseek-key"
 qps = 8
 concurrency = 16
 timeout_sec = 60.0
@@ -27,6 +27,6 @@ options = { json_mode = true, compact_json = false, thinking_mode = "disabled" }
 provider = "openai_compatible"
 preset = "dashscope"
 model = "qwen-turbo"
-api_key_env = "DASHSCOPE_API_KEY"
+# api_key = "your-dashscope-key"
 qps = 20
 concurrency = 32

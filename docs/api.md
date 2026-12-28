@@ -48,7 +48,7 @@ Jobs typically progress from `queued` to `running` and then `completed` or `fail
 | --- | --- |
 | `GET /system` | Version, defaults, upload limits, worker readiness, generation and actual execution providers |
 | `GET /providers` | Adapters, presets and configuration JSON Schema. Set `include_schema=false` to omit the schema. |
-| `GET /profiles` | Approved profiles and `has_api_key`. Credentials and variable names are omitted. |
+| `GET /profiles` | Approved profiles and `has_api_key`. API keys are omitted. |
 | `GET /jobs?limit=100` | Newest first by creation time and ID. Limit 500. Filter by `batch_id` and pass the last ID as `before_id` to page through older records. Include its `created_at` as `before_created_at` to keep the cursor valid even if that job is deleted. Set `compact=true` to leave page mappings, paragraph IDs and issue lists empty. Fetch individual jobs for the full details. |
 | `POST /jobs` | Submit one PDF. |
 | `GET /jobs/{job_id}` | Details, paragraph checks and itemized usage |
@@ -106,7 +106,7 @@ Missing resources return 404, expired files 410, oversized requests 413 and inva
 
 For a browser session, send `{"token":"…"}` to `POST /session` with a same-origin `Origin` header. Use an empty string for local access without login. The server sets an HttpOnly cookie and returns `role`, `csrf` and `shared`. Send the origin, cookie and `X-CSRF-Token` on subsequent writes. Use `GET /session` to inspect the session and `DELETE /session` to sign out. Events, downloads and API calls share the same access rules. Scripts should send `Authorization: Bearer …` and keep tokens out of query strings.
 
-A local administrator can send the following body to `PUT /profiles/research`. Use `replace` with a variable name, `{"action":"keep"}` to preserve the reference or `{"action":"clear"}` to remove it. Keep credential fields out of `profile`.
+A local administrator can send the following body to `PUT /profiles/research`. Use `replace` with the API key, `{"action":"keep"}` to preserve the key or `{"action":"clear"}` to remove it. Keep credential fields out of `profile`.
 
 ```json
 {
@@ -116,6 +116,6 @@ A local administrator can send the following body to `PUT /profiles/research`. U
     "preset": "deepseek",
     "options": {"thinking_mode": "disabled"}
   },
-  "key": {"action": "replace", "api_key_env": "DEEPSEEK_API_KEY"}
+  "key": {"action": "replace", "api_key": "your-provider-key"}
 }
 ```

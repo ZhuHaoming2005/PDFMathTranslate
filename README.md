@@ -72,10 +72,10 @@ pdftrans run paper.pdf -o ./translated --lang-in en --lang-out zh-CN --strict
 pdftrans run a.pdf b.pdf -o ./translated --pages 1,3-5 --only-selected --mode dual --dual-layout alternating
 ```
 
-For a cloud provider, set its API key in the environment of the process that runs the translation. Pass only the variable name to pdfTrans. The explicit profile test sends a short sentence. The final translation example requires a [UTF-8 glossary](tests/fixtures/terms.csv).
+For a cloud provider, enter its API key at the hidden prompt. Protect the configuration file because it stores keys in plain text. The explicit profile test sends a short sentence. The final translation example requires a [UTF-8 glossary](tests/fixtures/terms.csv).
 
 ```sh
-pdftrans profile set research --preset deepseek --api-key-env DEEPSEEK_API_KEY
+pdftrans profile set research --preset deepseek --prompt-key
 pdftrans profile test research
 pdftrans run paper.pdf -p research --extract-terms --glossary terms.csv --no-cache -o ./out
 pdftrans run --help

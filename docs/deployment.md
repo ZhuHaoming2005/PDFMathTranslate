@@ -12,7 +12,7 @@ Run one server process per workspace. Give each additional instance a distinct `
 
 All members can submit documents through approved profiles, inspect the same queue and usage, and download originals and results. Only a local administrator can cancel, retry or delete jobs, test or edit profiles, and manage the cache. Use separate deployments and workspaces for users who need isolation. The server has no per-member billing.
 
-Set distinct, strong member and administrator tokens in the server environment, along with any provider credentials. Pass the variable names to the server.
+Set distinct, strong member and administrator tokens in the server environment. Pass the variable names to the server.
 
 ```sh
 pdftrans serve --host 0.0.0.0 --port 7860 --shared \
@@ -34,16 +34,16 @@ If the build needs an enterprise HTTPS proxy, use `docker build --secret id=ca,s
 
 Keep the default `tini -- pdftrans` entry point to forward stop signals and reap children after a worker crash. If you replace it, use an init process such as Docker's `--init`. On a regular Linux host, the system init process normally handles this.
 
-This example exposes the port only on the host's loopback interface. Export `PDFTRANS_MEMBER_TOKEN` and `DEEPSEEK_API_KEY` on the host first. The profile stores the variable name.
+This example exposes the port only on the host's loopback interface. Export `PDFTRANS_MEMBER_TOKEN` on the host first. Enter the provider API key at the prompt. Restrict access to the data volume containing the plain-text key.
 
 ```sh
 docker build -t pdftrans:local .
 docker volume create pdftrans-data
-docker run --rm -v pdftrans-data:/data pdftrans:local \
-  profile set main --preset deepseek --api-key-env DEEPSEEK_API_KEY --default
+docker run --rm -it -v pdftrans-data:/data pdftrans:local \
+  profile set main --preset deepseek --prompt-key --default
 docker run --rm -v pdftrans-data:/data pdftrans:local assets warmup
 docker run --rm --name pdftrans -v pdftrans-data:/data \
-  -p 127.0.0.1:7860:7860 -e PDFTRANS_MEMBER_TOKEN -e DEEPSEEK_API_KEY \
+  -p 127.0.0.1:7860:7860 -e PDFTRANS_MEMBER_TOKEN \
   pdftrans:local serve --host 0.0.0.0 --shared --member-token-env PDFTRANS_MEMBER_TOKEN
 ```
 

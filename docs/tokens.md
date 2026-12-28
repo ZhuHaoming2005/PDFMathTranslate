@@ -9,14 +9,14 @@
 | Situation | Default behavior | When more calls may be needed |
 | --- | --- | --- |
 | Identical individual requests arrive together | One caller sends the request per process and cache generation. Others wait for a committed result without using network slots. One can take over if the first fails or cancels. | Failure, unwritable cache, cache clear or `--no-cache` |
-| A batch repeats | Hash the entire request. After paragraph acceptance and PDF checks, store ordered translations and verified fallback references. Restore IDs and recheck markers on read. | Endpoint, model revision, language, terms, heading context, order, layout, styles or effective parameters changed. |
+| A batch repeats | Hash the entire request. After paragraph acceptance and PDF checks, store ordered translations and verified fallback references. Restore IDs and recheck markers on read. | Endpoint, model, language, terms, heading context, order, layout, styles or effective parameters changed. |
 | A later part repeats an earlier batch | Before cleanup, check every row's source, target, markers and fallback status. Reuse accepted batches in memory and validate each row again. | Pending acceptance, changed context, cache clear or bypass |
 | A few rows are empty, too short or have broken tags | If structure, count and IDs are reliable, BabelDOC retries only damaged rows. Accepted replacements can be referenced later. Rejected content stays out of the cache. | Bad IDs, missing rows, truncation, malformed structure or total failure require full fallback. Missing evidence or expired, replaced or evicted references force a fresh batch. |
 | JSON object mode | Accept a single wrapper field named `translations`, `items` or `results`. Check IDs, order, content and markers. | Extra fields, ambiguity or damaged content |
 | Automatic term extraction repeats | Reuse identical requests with matching engine records and glossary evidence, including verified empty lists. | Previous failure, absent source terms, matches only after normalization, discarded translations or changed extractor settings |
 | A manual glossary changes | LLM reuse follows the effective terms in each prompt. Unused new terms leave other calls intact. | A term, glossary name or ordering changes the prompt. Individual MT still uses the whole file digest. |
 
-A hit reuses the earlier wording. Fresh sampling may produce a different translation. Verification covers response structure, layout and extractable text. Review language quality separately. Update `model_revision` when the model changes. Use `--no-cache` to regenerate text or prevent local translation cache writes.
+A hit reuses the earlier wording. Fresh sampling may produce a different translation. Verification covers response structure, layout and extractable text. Review language quality separately. Clear the cache if the provider changes a model under the same name. Use `--no-cache` to regenerate text or prevent local translation cache writes.
 
 You can leave older cache entries in place. Reads recheck visible text, formulas and style placeholders. One thread replaces an invalid individual record. Batch and term checks use a [shared tracking reader](../src/pdftrans/engine/babeldoc/compatibility/tracking.py) that rejects duplicate JSON fields. To apply typesetting repairs to an existing PDF, retranslate the source.
 
@@ -51,7 +51,7 @@ Each job allows 4,096 extraction callbacks and 1 MiB of verified terms and diges
 In the profile editor, expand the retry, quota and model options and enable compact batch JSON. On the CLI, set `compact_json` on a new profile.
 
 ```sh
-pdftrans profile set compact --preset deepseek --api-key-env DEEPSEEK_API_KEY \
+pdftrans profile set compact --preset deepseek --prompt-key \
   --options '{"compact_json":true}'
 pdftrans run paper.pdf -p compact --strict -o ./out
 ```
@@ -206,7 +206,7 @@ Full JSON body digests showed only previously unseen calls, one two-row batch an
 | Revision v1, mono | 3 | 0 | 1,822 | 3 |
 | Switch installation, rename file, generate both | 0 | 2 | 0 | 3 |
 | Add `--no-cache` | 3 | 0 | 1,822 | 3 |
-| Change only `model_revision` to v2 | 3 | 0 | 1,822 | 6 |
+| Change the former model revision setting to v2 (historical build) | 3 | 0 | 1,822 | 6 |
 | Restore v1 and generate both | 0 | 2 | 0 | 6 |
 
 Mono text and pixels matched throughout. Both bilingual outputs retained all five styles. Renaming the PDF alone leaves keys intact. Layout changes that affect segmentation or heading context can invalidate batches.
