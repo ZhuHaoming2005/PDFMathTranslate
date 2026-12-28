@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -48,7 +47,6 @@ def check():
     source = ROOT / "tests/fixtures/styles.pdf"
     service = _RichTextService()
     service.translate = localize_styles
-    os.environ["PDFTRANS_FIXTURE_KEY"] = "example:fake"
     rows = []
     with mock_service(service) as url, tempfile.TemporaryDirectory() as tmp:
         profiles = {
@@ -56,7 +54,7 @@ def check():
                 provider=name,
                 model="demo",
                 endpoint=url,
-                api_key_env="PDFTRANS_FIXTURE_KEY",
+                api_key="example:fake",
                 qps=100,
             )
             for name in ADAPTERS

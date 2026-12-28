@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from pdftrans.config.models import Model, Name, ProviderProfile
 from pdftrans.config.store import KeyUpdate
@@ -13,6 +13,13 @@ class ProfileUpdate(Model):
     profile: ProviderProfile
     key: KeyUpdate = Field(default_factory=KeyUpdate)
     default: bool = False
+
+    @field_validator("profile")
+    @classmethod
+    def separate_key(cls, profile: ProviderProfile) -> ProviderProfile:
+        if profile.api_key is not None:
+            raise ValueError("Use a separate key update")
+        return profile
 
 
 @router.get("/providers")

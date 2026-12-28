@@ -6,15 +6,23 @@ from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    SecretStr,
     StringConstraints,
     field_validator,
     model_validator,
 )
 
-from pdftrans.translators.presets import ENDPOINTS, PRESETS
+from pdftrans.translators.presets import (
+    ENDPOINTS,
+    OPENAI_EFFORTS,
+    PRESETS,
+    ReasoningEffort,
+    reasoning_levels,
+)
 
 from .languages import normalize_language
 
@@ -58,11 +66,21 @@ def valid_header_token(value: str) -> bool:
     return value.isascii() and value.isprintable() and value.strip() == value
 
 
+def validate_api_key(key: SecretStr) -> SecretStr:
+    value = key.get_secret_value()
+    if not valid_header_token(value) or not value.strip("*"):
+        raise ValueError("Invalid API key")
+    return key
+
+
+ApiKey = Annotated[SecretStr, AfterValidator(validate_api_key)]
+
+
 class ProviderOptions(Model):
     json_mode: bool = False
     compact_json: bool = False
     thinking_mode: Literal["enabled", "disabled"] | None = None
-    reasoning_effort: Literal["high", "max"] | None = None
+    reasoning_effort: ReasoningEffort | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
     context_tokens: int | None = Field(default=None, ge=1, le=10_000_000)
@@ -76,8 +94,7 @@ class ProviderProfile(Model):
     preset: Name | None = None
     endpoint: str | None = Field(default=None, max_length=2048)
     model: str = Field(default="", max_length=220)
-    model_revision: str | None = Field(default=None, max_length=128)
-    api_key_env: EnvName | None = None
+    api_key: ApiKey | None = Field(default=None, exclude=True, repr=False)
     qps: float = Field(default=4, gt=0, le=10000)
     concurrency: int = Field(default=4, ge=1, le=256)
     timeout_sec: float = Field(default=60, gt=0, le=1800)
@@ -104,10 +121,21 @@ class ProviderProfile(Model):
         )
         if needs_model and not self.model.strip():
             raise ValueError("Set an explicit model or deployment")
-        if self.preset != "deepseek" and (
-            self.options.thinking_mode or self.options.reasoning_effort
+        if self.preset != "deepseek" and self.options.thinking_mode:
+            raise ValueError("Thinking mode is DeepSeek-specific")
+        effort = self.options.reasoning_effort
+        # Presets can point at custom gateways. Preserve previously valid overrides.
+        compatible_override = (
+            self.provider == "openai_compatible"
+            and self.preset != "deepseek"
+            and effort in OPENAI_EFFORTS
+        )
+        if (
+            effort
+            and not compatible_override
+            and effort not in reasoning_levels(self.provider, self.preset)
         ):
-            raise ValueError("Thinking mode and reasoning effort are DeepSeek-specific")
+            raise ValueError("Unsupported reasoning effort for this provider")
         return self
 
     @property
@@ -127,14 +155,12 @@ class ProviderProfile(Model):
         return ADAPTERS[self.provider].llm
 
     def public(self) -> dict[str, object]:
-        from os import environ
-
         return {
-            **self.model_dump(mode="json", exclude={"api_key_env"}),
+            **self.model_dump(mode="json"),
             "endpoint": self.base_url,
             "model": self.model_id,
             "llm": self.llm,
-            "has_api_key": bool(self.api_key_env and environ.get(self.api_key_env)),
+            "has_api_key": self.api_key is not None,
         }
 
     def identity(self) -> dict[str, str | None]:
@@ -142,7 +168,6 @@ class ProviderProfile(Model):
             "provider": self.provider,
             "endpoint": self.base_url,
             "model": self.model_id,
-            "model_revision": self.model_revision,
         }
 
 

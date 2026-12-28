@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
-import os
 import sqlite3
 import threading
 import time
@@ -119,7 +119,12 @@ class TranslationPipeline:
         self.no_cache = no_cache
         self.on_usage = on_usage
         self.native_row_fallback = native_row_fallback
-        self.group = profile.quota_group or f"{profile.base_url}|{profile.api_key_env or ''}"
+        fingerprint = (
+            hashlib.sha256(profile.api_key.get_secret_value().encode()).hexdigest()
+            if profile.api_key
+            else ""
+        )
+        self.group = profile.quota_group or f"{profile.base_url}|{fingerprint}"
 
     def translate(
         self,
@@ -216,10 +221,8 @@ class TranslationPipeline:
 
     def _request(self, payload: Payload, deadline: float) -> httpx.Request:
         profile = self.profile
-        key = os.environ.get(profile.api_key_env, "") if profile.api_key_env else ""
-        if not key and (
-            profile.api_key_env or (not profile.endpoint and profile.preset != "ollama")
-        ):
+        key = profile.api_key.get_secret_value() if profile.api_key else ""
+        if not key and not profile.endpoint and profile.preset != "ollama":
             raise TranslationError("missing_credentials", fatal=True)
         if key and not valid_header_token(key):
             raise TranslationError("invalid_credentials", fatal=True)

@@ -76,10 +76,10 @@ def batch(tmp_path):
     profile = ProviderProfile(endpoint="http://fixture", model="test", qps=1000)
     replies = []
 
-    def run(text=prompt, *, no_cache=False, glossary="", revision=None, memory=None):
+    def run(text=prompt, *, no_cache=False, glossary="", model="test", memory=None):
         memory = memory or AcceptedBatches(resources, tracker)
         bridge = BabelDOCTranslatorBridge(
-            profile.model_copy(update={"model_revision": revision}),
+            profile.model_copy(update={"model": model}),
             JobOptions(no_cache=no_cache),
             resources,
             tracker,
@@ -141,7 +141,7 @@ def test_only_complete_verified_targets_hit_the_identical_request(batch, tmp_pat
     assert batch.tracker.snapshot().cache_hits == 1
     batch.run(batch.prompt.replace("Title A", "Title B"))
     batch.run(glossary="new")
-    batch.run(revision="next")
+    batch.run(model="next")
     batch.run(no_cache=True)
     assert batch.tracker.snapshot().cache_hits == 1
     assert batch.tracker.snapshot().total_tokens == 5 * 42

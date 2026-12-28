@@ -213,7 +213,7 @@ def set_profile(
     preset: str | None = None,
     model: str = "",
     endpoint: str | None = None,
-    api_key_env: str | None = None,
+    prompt_key: bool = False,
     clear_key: bool = False,
     default: bool = False,
     qps: float = 4,
@@ -223,10 +223,9 @@ def set_profile(
     retry_limit: int = 2,
     retry_budget_sec: float = 180,
     options: str = "{}",
-    model_revision: str | None = None,
     config: ConfigPath = None,
 ):
-    """Save a profile. --api-key-env takes a variable name. The first profile is the default."""
+    """Save a profile. --prompt-key reads a hidden API key. The first profile is the default."""
     from pdftrans.config.models import ProviderProfile
     from pdftrans.config.store import KeyUpdate, ProfileManager
 
@@ -243,12 +242,13 @@ def set_profile(
             retry_limit=retry_limit,
             retry_budget_sec=retry_budget_sec,
             options=json.loads(options),
-            model_revision=model_revision,
         )
     )
+    if clear_key and prompt_key:
+        raise typer.BadParameter("Choose either --prompt-key or --clear-key")
     key = KeyUpdate(
-        action="clear" if clear_key else "replace" if api_key_env else "keep",
-        api_key_env=api_key_env,
+        action="clear" if clear_key else "replace" if prompt_key else "keep",
+        api_key=typer.prompt("API Key", hide_input=True) if prompt_key else None,
     )
     manager = ProfileManager(config)
     manager.put(name, profile, key, default=default)

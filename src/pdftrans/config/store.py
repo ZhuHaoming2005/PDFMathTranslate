@@ -1,4 +1,4 @@
-"""Atomic TOML updates. No credential values pass through the store."""
+"""Atomic TOML updates. Only the config file includes raw API keys."""
 
 import os
 import tempfile
@@ -7,24 +7,28 @@ import tomllib
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal, Self, TypeGuard
 
 import tomli_w
-from pydantic import TypeAdapter, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
-from .models import AppConfig, Defaults, EnvName, Model, Name, ProviderProfile
+from .models import ApiKey, AppConfig, Defaults, Model, Name, ProviderProfile
 from .paths import config_path
 
 
 class KeyUpdate(Model):
     action: Literal["keep", "replace", "clear"] = "keep"
-    api_key_env: EnvName | None = None
+    api_key: ApiKey | None = Field(default=None, exclude=True, repr=False)
 
     @model_validator(mode="after")
     def check_action(self) -> Self:
-        if (self.action == "replace") != (self.api_key_env is not None):
-            raise ValueError("Only replace takes an environment variable name")
+        if (self.action == "replace") != (self.api_key is not None):
+            raise ValueError("Only replace takes an API key")
         return self
+
+
+def _is_table(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict)
 
 
 def load_config(path: Path | None = None) -> AppConfig:
@@ -32,13 +36,25 @@ def load_config(path: Path | None = None) -> AppConfig:
     if not file.exists():
         return AppConfig()
     with file.open("rb") as stream:
-        return AppConfig.model_validate(tomllib.load(stream))
+        data = tomllib.load(stream)
+    # Keep legacy profiles usable without resolving old variable references.
+    profiles = data.get("profiles")
+    if _is_table(profiles):
+        for profile in profiles.values():
+            if _is_table(profile):
+                profile.pop("api_key_env", None)
+                profile.pop("model_revision", None)
+    return AppConfig.model_validate(data)
 
 
 def save_config(config: AppConfig, path: Path | None = None) -> None:
     file = path or config_path()
     file.parent.mkdir(parents=True, exist_ok=True)
-    data = tomli_w.dumps(config.model_dump(mode="json", exclude_none=True)).encode()
+    values = config.model_dump(mode="json", exclude_none=True)
+    for name, profile in config.profiles.items():
+        if profile.api_key:
+            values["profiles"][name]["api_key"] = profile.api_key.get_secret_value()
+    data = tomli_w.dumps(values).encode()
     fd, name = tempfile.mkstemp(dir=file.parent, prefix=".pdftrans-")
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -66,14 +82,14 @@ class ProfileManager:
         self, name: str, profile: ProviderProfile, key: KeyUpdate, *, default: bool = False
     ) -> None:
         name = TypeAdapter(Name).validate_python(name)
-        if profile.api_key_env is not None:
+        if profile.api_key is not None:
             raise ValueError("Use a separate key update")
         with self._lock:
             existing = self.config.profiles.get(name)
-            env = existing.api_key_env if key.action == "keep" and existing else key.api_key_env
+            secret = existing.api_key if key.action == "keep" and existing else key.api_key
             profiles = {
                 **self.config.profiles,
-                name: profile.model_copy(update={"api_key_env": env}),
+                name: profile.model_copy(update={"api_key": secret}),
             }
             defaults = self.config.defaults
             if default or not defaults.profile:

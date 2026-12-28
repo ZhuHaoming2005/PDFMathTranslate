@@ -15,11 +15,13 @@ export function Dialog({
   title,
   children,
   wide = false,
+  explicitClose = false,
 }: {
   close: () => void;
   title: string;
   children: ReactNode;
   wide?: boolean;
+  explicitClose?: boolean;
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
@@ -35,10 +37,10 @@ export function Dialog({
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if (!explicitClose) close();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (!explicitClose && e.target === e.currentTarget) close();
       }}
     >
       <section>

@@ -7,7 +7,7 @@ from pdftrans.config.models import JobOptions, ProviderProfile
 from pdftrans.engine.babeldoc.bridge import BabelDOCTranslatorBridge
 from pdftrans.translators.pipeline import Resources, TranslationPipeline
 from pdftrans.translators.presets import PRESETS
-from pdftrans.translators.registry import ADAPTERS
+from pdftrans.translators.registry import ADAPTERS, provider_schema
 from pdftrans.translators.tracker import JobExecutionTracker
 from pdftrans.translators.types import TranslateRequest, TranslationError
 
@@ -63,14 +63,13 @@ def fake_profile(name, **more):
         endpoint="http://fixture.local/v1",
         model="demo",
         qps=10000,
-        api_key_env="FIXTURE_KEY",
+        api_key="example:fake" if name == "tencent_mt" else "fake",
         **more,
     )
 
 
 @pytest.mark.parametrize("provider", CASES)
 def test_extract_usage_once_per_successful_response(provider, tmp_path, monkeypatch):
-    monkeypatch.setenv("FIXTURE_KEY", "example:fake" if provider == "tencent_mt" else "fake")
     payload = CASES[provider][3]
     resources = Resources(
         tmp_path / "c", transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
@@ -95,8 +94,7 @@ def test_extract_usage_once_per_successful_response(provider, tmp_path, monkeypa
 @pytest.mark.parametrize(
     "reason", ["refusal", "pause_turn", "tool_use", "model_context_window_exceeded", "max_tokens"]
 )
-def test_incomplete_anthropic_answer_is_billed_but_never_reused(tmp_path, monkeypatch, reason):
-    monkeypatch.setenv("FIXTURE_KEY", "fake")
+def test_incomplete_anthropic_answer_is_billed_but_never_reused(tmp_path, reason):
     payload = {**CASES["anthropic"][3], "stop_reason": reason}
     resources = Resources(
         tmp_path / "c", transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
@@ -154,8 +152,7 @@ def test_openai_refusal_with_visible_message_is_not_a_translation():
 
 
 @pytest.mark.parametrize("provider", ["deepl", "google", "azure_mt", "bing"])
-def test_inline_text_remains_translatable(provider, tmp_path, monkeypatch):
-    monkeypatch.setenv("FIXTURE_KEY", "fake")
+def test_inline_text_remains_translatable(provider, tmp_path):
     req = TranslateRequest("x < y & z <style id='13'>energy</style> {v0} &amp;", "en", "zh-CN")
     calls = []
 
@@ -211,8 +208,7 @@ def test_inline_text_remains_translatable(provider, tmp_path, monkeypatch):
         '<span id="pdftrans-1"><!--能量--></span>',
     ],
 )
-def test_invalid_mt_markup_never_enters_cache(output, tmp_path, monkeypatch):
-    monkeypatch.setenv("FIXTURE_KEY", "fake")
+def test_invalid_mt_markup_never_enters_cache(output, tmp_path):
     resources = Resources(
         tmp_path / "cache.db",
         transport=httpx.MockTransport(
@@ -229,12 +225,9 @@ def test_invalid_mt_markup_never_enters_cache(output, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("preset", sorted(PRESETS))
-def test_presets_default_url_http_fields_and_json(preset, tmp_path, monkeypatch):
+def test_presets_default_url_http_fields_and_json(preset, tmp_path):
     info = PRESETS[preset]
-    profile = ProviderProfile(
-        preset=preset, api_key_env="FIXTURE_KEY", options={"json_mode": True}, qps=10000
-    )
-    monkeypatch.setenv("FIXTURE_KEY", "a")
+    profile = ProviderProfile(preset=preset, api_key="a", options={"json_mode": True}, qps=10000)
     calls = []
 
     def send(request):
@@ -259,7 +252,11 @@ def test_presets_default_url_http_fields_and_json(preset, tmp_path, monkeypatch)
         tracker = JobExecutionTracker()
         pipeline = TranslationPipeline(profile, resources, tracker)
         pipeline.translate(req)
-        monkeypatch.setenv("FIXTURE_KEY", "b")
+        pipeline = TranslationPipeline(
+            ProviderProfile(preset=preset, api_key="b", options={"json_mode": True}, qps=10000),
+            resources,
+            tracker,
+        )
         pipeline.translate(req)
         assert [r.headers["Authorization"] for r in calls] == ["Bearer a", "Bearer b"]
         assert tracker.snapshot().main.total_tokens == 24
@@ -270,7 +267,8 @@ def test_presets_default_url_http_fields_and_json(preset, tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize(
-    ("mode", "effort"), [(None, None), ("disabled", "max"), ("enabled", "high"), ("enabled", None)]
+    ("mode", "effort"),
+    [(None, None), (None, "low"), ("disabled", "max"), ("enabled", "high"), ("enabled", None)],
 )
 def test_deepseek_effective_body(mode, effort):
     p = ProviderProfile(
@@ -278,7 +276,7 @@ def test_deepseek_effective_body(mode, effort):
     )
     body = ADAPTERS[p.provider].prepare(p, TranslateRequest("a", "en", "zh-CN")).body
     assert body.get("thinking") == ({"type": mode} if mode else None)
-    assert body.get("reasoning_effort") == (effort if mode == "enabled" else None)
+    assert body.get("reasoning_effort") == (effort if mode != "disabled" else None)
 
 
 @pytest.mark.parametrize(
@@ -286,14 +284,13 @@ def test_deepseek_effective_body(mode, effort):
     [(name, None) for name in sorted(ADAPTERS)]
     + [("openai_compatible", name) for name in sorted(PRESETS)],
 )
-def test_provider_contract(provider, preset, tmp_path, monkeypatch):
+def test_provider_contract(provider, preset, tmp_path):
     # Keep the same 100-token input + framing budget for the adapter that
     # supplies a default output limit even when the profile omits it.
     budget = 100 + (4096 if provider == "anthropic" else 0)
     profile = fake_profile(
         provider, preset=preset, options={"region": "local", "context_tokens": budget}
     )
-    monkeypatch.setenv("FIXTURE_KEY", "example:fake" if provider == "tencent_mt" else "fake")
     path, auth, prefix, body = CASES[provider]
     calls = []
 
@@ -363,8 +360,7 @@ def _check_provider_payload(provider, request):
             assert "anthropic-version" in request.headers
 
 
-def test_bridge_probe_templates_placeholders_separate_counters(tmp_path, monkeypatch):
-    monkeypatch.setenv("FIXTURE_KEY", "key")
+def test_bridge_probe_templates_placeholders_separate_counters(tmp_path):
     calls = []
 
     def handler(request):
@@ -434,8 +430,7 @@ def test_provider_error_in_http_200(name, output, fatal, retryable):
 
 
 @pytest.mark.parametrize("provider", sorted(ADAPTERS))
-def test_malformed_success_is_never_billed_as_valid_or_cached(provider, tmp_path, monkeypatch):
-    monkeypatch.setenv("FIXTURE_KEY", "example:fake" if provider == "tencent_mt" else "fake")
+def test_malformed_success_is_never_billed_as_valid_or_cached(provider, tmp_path):
     resources = Resources(
         tmp_path / "test.db",
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"unknown": [1]})),
@@ -449,3 +444,51 @@ def test_malformed_success_is_never_billed_as_valid_or_cached(provider, tmp_path
         assert resources.cache.stats()["entries"] == 0
     finally:
         resources.close()
+
+
+@pytest.mark.parametrize(
+    "effort", [None, "none", "minimal", "low", "medium", "high", "xhigh", "max"]
+)
+@pytest.mark.parametrize("provider", ["openai_compatible", "azure_openai"])
+def test_reasoning_effort(provider, effort):
+    profile = fake_profile(provider, options={"reasoning_effort": effort})
+    body = ADAPTERS[provider].prepare(profile, TranslateRequest("hello", "en", "zh-CN")).body
+    assert "thinking" not in body
+    if effort is None:
+        assert "reasoning_effort" not in body
+    else:
+        assert body["reasoning_effort"] == effort
+
+
+def test_provider_specific_reasoning_options():
+    with pytest.raises(ValueError):
+        fake_profile("deepl", options={"reasoning_effort": "high"})
+    with pytest.raises(ValueError):
+        fake_profile("openai_compatible", preset="deepseek", options={"reasoning_effort": "medium"})
+
+
+def test_all_advertised_efforts_reach_provider_requests():
+    schema = provider_schema(include_schema=False)
+    targets = [(item["id"], None, item["reasoning_levels"]) for item in schema["providers"]]
+    targets.extend(
+        ("openai_compatible", name, item["reasoning_levels"])
+        for name, item in schema["presets"].items()
+    )
+    for provider, preset, levels in targets:
+        assert bool(levels) == ADAPTERS[provider].llm
+        if not levels:
+            with pytest.raises(ValueError):
+                fake_profile(provider, options={"reasoning_effort": "high"})
+        for effort in (None, *levels):
+            profile = fake_profile(provider, preset=preset, options={"reasoning_effort": effort})
+            body = (
+                ADAPTERS[provider].prepare(profile, TranslateRequest("hello", "en", "zh-CN")).body
+            )
+            if not effort:
+                assert "output_config" not in body and "reasoning_effort" not in body
+            elif provider == "anthropic":
+                assert body["output_config"] == {"effort": effort}
+                assert "reasoning_effort" not in body
+            else:
+                assert body["reasoning_effort"] == effort
+                assert "output_config" not in body

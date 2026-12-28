@@ -782,15 +782,19 @@ def test_term_fatal_does_not_cancel_main(tmp_path):
 
 
 @pytest.mark.parametrize("key", ["token\n", "token\tvalue", " token", "密钥"])
-def test_malformed_provider_credentials_rejected_without_io(tmp_path, key, monkeypatch):
-    monkeypatch.setenv("TEST_KEY", key)
+def test_malformed_provider_credentials_rejected_without_io(tmp_path, key):
+    from pydantic import SecretStr
+
     tracker = JobExecutionTracker()
     resources = Resources(
         tmp_path / "c", transport=httpx.MockTransport(lambda _: pytest.fail("sent"))
     )
     try:
         pipeline = TranslationPipeline(
-            profile(api_key_env="TEST_KEY"), resources, tracker, no_cache=True
+            profile().model_copy(update={"api_key": SecretStr(key)}),
+            resources,
+            tracker,
+            no_cache=True,
         )
         with pytest.raises(TranslationError) as exc:
             pipeline.translate(TranslateRequest("source", "en", "de"))

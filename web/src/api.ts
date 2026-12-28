@@ -66,7 +66,6 @@ export interface Profile {
   preset: string | null;
   endpoint: string;
   model: string;
-  model_revision: string | null;
   has_api_key: boolean;
   qps: number;
   concurrency: number;
@@ -89,10 +88,10 @@ export interface Profile {
 }
 export type Profiles = Record<string, Profile>;
 export interface ProviderList {
-  providers: { id: string; llm: boolean; endpoint: string | null }[];
+  providers: { id: string; llm: boolean; endpoint: string | null; reasoning_levels: string[] }[];
   presets: Record<
     string,
-    { endpoint: string; model: string; key_env: string | null; json_mode: boolean }
+    { endpoint: string; model: string; json_mode: boolean; reasoning_levels: string[] }
   >;
 }
 export interface System {

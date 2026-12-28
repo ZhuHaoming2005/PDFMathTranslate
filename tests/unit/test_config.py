@@ -19,7 +19,19 @@ def test_macos_uses_xdg_config_path_without_creating_it(monkeypatch, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_atomic_roundtrip_and_reference_only(tmp_path, monkeypatch):
+def test_legacy_key_reference_is_ignored(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLD_KEY", "ignored")
+    file = tmp_path / "config.toml"
+    file.write_text(
+        '[profiles.d]\npreset = "deepseek"\napi_key_env = "OLD_KEY"\nmodel_revision = "v1"'
+    )
+    profile = load_config(file).profiles["d"]
+    assert profile.preset == "deepseek"
+    assert not profile.public()["has_api_key"]
+    assert "model_revision" not in profile.public()
+
+
+def test_atomic_roundtrip_and_secret_redaction(tmp_path, monkeypatch):
     file = tmp_path / "config.toml"
     manager = ProfileManager(file)
     assert manager.config == AppConfig() and not file.exists()
@@ -27,24 +39,25 @@ def test_atomic_roundtrip_and_reference_only(tmp_path, monkeypatch):
     profile = ProviderProfile(
         preset="deepseek", options={"json_mode": True, "thinking_mode": "disabled"}
     )
-    manager.put("d", profile, KeyUpdate(action="replace", api_key_env="FIRST"))
+    manager.put("d", profile, KeyUpdate(action="replace", api_key="FIRST"))
     assert load_config(file).profiles["d"].public()["has_api_key"]
-    assert "api_key_env" not in manager.config.profiles["d"].public()
+    assert "api_key" not in manager.config.profiles["d"].public()
     assert "fake-not-to-be-saved" not in file.read_text()
+    assert "FIRST" not in manager.config.model_dump_json()
     manager.put("d", profile, KeyUpdate())
-    assert tomllib.loads(file.read_text())["profiles"]["d"]["api_key_env"] == "FIRST"
+    assert tomllib.loads(file.read_text())["profiles"]["d"]["api_key"] == "FIRST"
     manager.put("d", profile, KeyUpdate(action="clear"))
-    assert "api_key_env" not in file.read_text()
+    assert "api_key" not in file.read_text()
     assert list(tmp_path.iterdir()) == [file]
     assert manager.config.defaults.profile == "d"
     manager.delete("d")
     assert manager.config.defaults.profile is None
 
 
-@pytest.mark.parametrize("value", ["******", "x-y", "$SECRET", "env:KEY", " token"])
-def test_bad_env_reference(value):
+@pytest.mark.parametrize("value", ["******", "", "x\ny", "密钥", " token"])
+def test_bad_api_key(value):
     with pytest.raises(ValueError):
-        KeyUpdate(action="replace", api_key_env=value)
+        KeyUpdate(action="replace", api_key=value)
 
 
 @pytest.mark.parametrize(
@@ -67,7 +80,7 @@ def test_bad_endpoints(value):
 def test_reject_legacy_and_unknown_fields():
     for config in (
         {"schema_version": 2},
-        {"profiles": {"foo": {"api_key": "KEY", "preset": "openai"}}},
+        {"profiles": {"foo": {"api_key": " ", "preset": "openai"}}},
         {"app": {"max_workers": 2}},
         {"translation": {"lang_in": "en"}},
     ):

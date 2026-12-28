@@ -15,6 +15,8 @@ class AnthropicAdapter(Adapter):
             "messages": [{"role": "user", "content": prompt_for(request)}],
             "max_tokens": profile.options.max_tokens or 4096,
         }
+        if profile.options.reasoning_effort:
+            body["output_config"] = {"effort": profile.options.reasoning_effort}
         if profile.options.temperature is not None:
             body["temperature"] = profile.options.temperature
         return Payload(

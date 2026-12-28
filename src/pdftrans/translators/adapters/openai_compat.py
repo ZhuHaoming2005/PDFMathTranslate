@@ -32,8 +32,8 @@ class OpenAICompatibleAdapter(Adapter):
             body["response_format"] = {"type": "json_object"}
         if profile.preset == "deepseek" and opts.thinking_mode:
             body["thinking"] = {"type": opts.thinking_mode}
-            if opts.thinking_mode == "enabled" and opts.reasoning_effort:
-                body["reasoning_effort"] = opts.reasoning_effort
+        if opts.reasoning_effort and opts.thinking_mode != "disabled":
+            body["reasoning_effort"] = opts.reasoning_effort
         return Payload(profile.base_url + "/chat/completions", body)
 
     def parse(self, data: ProviderData) -> TranslateResponse:

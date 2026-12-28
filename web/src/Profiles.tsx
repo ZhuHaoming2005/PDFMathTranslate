@@ -42,13 +42,15 @@ export function ProfileEditor({
   const [saving, setSaving] = useState(false);
   const [issue, setIssue] = useState("");
   const defaults = providers.presets[preset];
+  const protocol = providers.providers.find((p) => p.id === provider);
   const useOld = existing && provider === existing.provider && (existing.preset || "") === preset;
-  const endpoint = useOld
-    ? existing.endpoint
-    : defaults?.endpoint || providers.providers.find((p) => p.id === provider)?.endpoint || "";
+  const endpoint = useOld ? existing.endpoint : defaults?.endpoint || protocol?.endpoint || "";
   const model = useOld ? existing.model : defaults?.model || "";
   const hasModel = ["openai_compatible", "anthropic", "azure_openai", "qwen_mt"].includes(provider);
-  const isLLM = !!providers.providers.find((p) => p.id === provider)?.llm;
+  const deepseek = preset === "deepseek";
+  const levels = defaults?.reasoning_levels ?? protocol?.reasoning_levels ?? [];
+  const savedEffort = useOld ? existing.options.reasoning_effort : null;
+  const isLLM = protocol?.llm;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = new FormData(e.currentTarget);
@@ -57,8 +59,8 @@ export function ProfileEditor({
       return;
     }
     const { has_api_key: _hasKey, llm: _llm, ...previous } = existing || ({} as Profile);
-    const api_key_env = String(fields.get("key") || "").trim();
-    const action = keyAction === "replace" && !api_key_env ? "clear" : keyAction;
+    const api_key = String(fields.get("key") || "").trim();
+    const action = keyAction === "replace" && !api_key ? "clear" : keyAction;
     const target = String(fields.get("endpoint")).trim().replace(/\/+$/, "");
     if (
       action === "keep" &&
@@ -70,14 +72,13 @@ export function ProfileEditor({
     const optionalNumber = (key: string) => (fields.get(key) ? Number(fields.get(key)) : null);
     const body = {
       default: fields.has("default"),
-      key: { action, api_key_env: action === "replace" ? api_key_env : null },
+      key: { action, api_key: action === "replace" ? api_key : null },
       profile: {
         ...previous,
         provider,
         preset: preset || null,
         endpoint: target,
         model: String(fields.get("model") || "").trim(),
-        model_revision: fields.get("model_revision") || null,
         qps: Number(fields.get("qps")),
         concurrency: Number(fields.get("concurrency")),
         timeout_sec: Number(fields.get("timeout_sec")),
@@ -114,7 +115,7 @@ export function ProfileEditor({
     }
   }
   return (
-    <Dialog title={t(existing ? "editProfile" : "addProfile")} close={close}>
+    <Dialog explicitClose={!existing} title={t(existing ? "editProfile" : "addProfile")} close={close}>
       <form className="stack" onSubmit={submit}>
         <p className="muted">{t("providerHelp")}</p>
         <div className="two">
@@ -178,21 +179,15 @@ export function ProfileEditor({
             />
           </label>
           {(hasModel || provider === "deepl") && (
-            <div className="two">
-              <label>
-                {t(provider === "deepl" ? "modelType" : "model")}
-                <input
-                  name="model"
-                  defaultValue={model}
-                  required={hasModel}
-                  placeholder={provider === "deepl" ? t("inherit") : undefined}
-                />
-              </label>
-              <label>
-                {t("modelRevision")}
-                <input name="model_revision" defaultValue={useOld ? existing.model_revision || "" : ""} />
-              </label>
-            </div>
+            <label>
+              {t(provider === "deepl" ? "modelType" : "model")}
+              <input
+                name="model"
+                defaultValue={model}
+                required={hasModel}
+                placeholder={provider === "deepl" ? t("inherit") : undefined}
+              />
+            </label>
           )}
           {["azure_mt", "tencent_mt", "bing"].includes(provider) && (
             <label>
@@ -227,35 +222,35 @@ export function ProfileEditor({
           {keyAction === "replace" && (
             <label>
               {t("key")}
-              <input
-                name="key"
-                autoComplete="off"
-                pattern="[A-Za-z_][A-Za-z0-9_]*"
-                defaultValue={defaults?.key_env || ""}
-                required={!!existing}
-                placeholder="API_KEY"
-              />
-              <small>{t("neverKey")}</small>
+              <input name="key" autoComplete="off" type="password" required={!!existing} />
+              <small>{t("keyStorage")}</small>
             </label>
           )}
-          {preset === "deepseek" && (
-            <div className="two">
-              <label>
-                {t("thinking")}
-                <select name="thinking" value={thinking} onChange={(e) => setThinking(e.target.value)}>
-                  <option value="">{t("inherit")}</option>
-                  <option value="enabled">{t("on")}</option>
-                  <option value="disabled">{t("off")}</option>
-                </select>
-              </label>
-              {thinking === "enabled" && (
+          {levels.length > 0 && (
+            <div className={deepseek ? "two" : "stack"}>
+              {deepseek && (
+                <label>
+                  {t("thinking")}
+                  <select name="thinking" value={thinking} onChange={(e) => setThinking(e.target.value)}>
+                    <option value="">{t("inherit")}</option>
+                    <option value="enabled">{t("on")}</option>
+                    <option value="disabled">{t("off")}</option>
+                  </select>
+                </label>
+              )}
+              {(!deepseek || thinking !== "disabled") && (
                 <label>
                   {t("effort")}
-                  <select name="effort" defaultValue={existing?.options.reasoning_effort || ""}>
+                  <select name="effort" defaultValue={savedEffort || ""}>
                     <option value="">{t("inherit")}</option>
-                    <option>high</option>
-                    <option>max</option>
+                    {savedEffort && !levels.includes(savedEffort) && <option>{savedEffort}</option>}
+                    {levels.map((level) => (
+                      <option key={level} value={level}>
+                        {level}
+                      </option>
+                    ))}
                   </select>
+                  {!deepseek && <small>{t("effortHint")}</small>}
                 </label>
               )}
             </div>
@@ -416,9 +411,11 @@ export function ProfileEditor({
           </div>
         )}
         <footer className="row end">
-          <button type="button" className="secondary" onClick={close}>
-            {t("cancel")}
-          </button>
+          {existing && (
+            <button type="button" className="secondary" onClick={close}>
+              {t("cancel")}
+            </button>
+          )}
           <button className="action" disabled={saving}>
             {t("save")}
           </button>

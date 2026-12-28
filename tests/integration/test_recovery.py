@@ -221,7 +221,7 @@ def test_malicious_or_missing_manifest_never_exposed(manager):
 def test_endpoint_change_requires_review_and_does_not_read_old_secret(manager):
     original = manager.cancel(submit(manager).id)
     new = ProviderProfile(endpoint="https://other.example", model="changed")
-    manager.profiles.put("a", new, KeyUpdate(action="replace", api_key_env="NEW_ENV"))
+    manager.profiles.put("a", new, KeyUpdate(action="replace", api_key="NEW_ENV"))
     with pytest.raises(ProfileChanged) as raised:
         manager.retry(original.id)
     assert raised.value.current["main"]["endpoint"] == new.endpoint
@@ -288,7 +288,7 @@ def test_term_snapshot_ignores_transport_but_requires_review_for_generation(mana
     options = manager.profiles.config.job_options({"extract_terms": True, "term_profile": "b"})
     original = manager.cancel(manager.submit(BytesIO(PAYLOAD), "paper.pdf", options).id)
     changed = ProviderProfile(preset="ollama", qps=1, concurrency=1, options={"http2": False})
-    manager.profiles.put("b", changed, KeyUpdate(action="replace", api_key_env="ROTATED"))
+    manager.profiles.put("b", changed, KeyUpdate(action="replace", api_key="ROTATED"))
     assert manager.retry(original.id).profiles == original.profiles
     manager.profiles.put(
         "b", ProviderProfile(preset="ollama", options={"temperature": 0.1}), KeyUpdate()

@@ -24,7 +24,7 @@ def services(tmp_path, **settings):
     config = AppConfig(
         app=ServerSettings(**settings),
         defaults=Defaults(profile="a"),
-        profiles={"a": ProviderProfile(preset="deepseek", api_key_env="FIXTURE_KEY")},
+        profiles={"a": ProviderProfile(preset="deepseek", api_key="FIXTURE_KEY")},
     )
     return Container(
         ProfileManager(tmp_path / "config.toml", config),
@@ -464,7 +464,7 @@ def test_shared_auth_roles_and_redaction(tmp_path, monkeypatch):
         assert client.get(job_url, headers=member).json()["status"] == "queued"
         listed = client.get(API + "/profiles", headers=member)
         assert listed.json()["a"]["has_api_key"]
-        assert not any(s in listed.text for s in ["FIXTURE_KEY", "sensitive", "api_key_env"])
+        assert not any(s in listed.text for s in ["FIXTURE_KEY", "sensitive", '"api_key"'])
         assert client.post(API + "/cache/clear", headers=member).status_code == 403
         assert (
             client.put(
@@ -476,7 +476,7 @@ def test_shared_auth_roles_and_redaction(tmp_path, monkeypatch):
         assert client.post(API + "/profiles/a/test", headers=member).status_code == 403
         assert (
             submit(
-                client, headers=member, data={"options": '{"api_key_env":"FIXTURE_KEY"}'}
+                client, headers=member, data={"options": '{"api_key":"FIXTURE_KEY"}'}
             ).status_code
             == 422
         )
@@ -494,9 +494,9 @@ def test_shared_auth_roles_and_redaction(tmp_path, monkeypatch):
         assert updated.status_code == 200 and updated.json()["has_api_key"]
         assert (
             "FIXTURE_KEY" not in updated.text
-            and "sensitive" not in container.profiles.path.read_text()
+            and "FIXTURE_KEY" in container.profiles.path.read_text()
         )
-        change["key"] = {"action": "replace", "api_key_env": "********"}
+        change["key"] = {"action": "replace", "api_key": "********"}
         assert client.put(path, json=change).status_code == 422
         change["key"] = {"action": "clear"}
         assert not client.put(path, json=change).json()["has_api_key"]

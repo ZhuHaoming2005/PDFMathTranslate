@@ -121,7 +121,7 @@ def test_terms_preserve_independent_request_identity(terms, copies):
     terms.finish()
     assert terms.run().token_count.value == 0
     for options in (
-        {"model_revision": "next"},
+        {"options": {"reasoning_effort": "medium"}},
         {"prompt": PROMPT + " "},
         {"glossary": "new"},
         {"no_cache": True},

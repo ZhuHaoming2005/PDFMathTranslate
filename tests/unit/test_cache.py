@@ -10,13 +10,13 @@ from pdftrans.translators.types import TranslateRequest
 
 def test_key_matches_effective_request():
     req = TranslateRequest("hello", "en", "zh-CN")
-    profile = ProviderProfile(preset="deepseek", api_key_env="KEY")
+    profile = ProviderProfile(preset="deepseek", api_key="KEY")
 
     def key(p=profile, r=req):
         return cache_key(p, r, ADAPTERS[p.provider].prepare(p, r))
 
-    assert key() == key(profile.model_copy(update={"api_key_env": "OTHER", "qps": 20}))
-    for field, value in (("model", "x"), ("model_revision", "r2"), ("endpoint", "http://local")):
+    assert key() == key(profile.model_copy(update={"api_key": "OTHER", "qps": 20}))
+    for field, value in (("model", "x"), ("endpoint", "http://local")):
         assert key() != key(profile.model_copy(update={field: value}))
     for field, value in (
         ("lang_in", "fr"),

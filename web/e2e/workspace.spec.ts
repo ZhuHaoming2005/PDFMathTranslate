@@ -366,10 +366,54 @@ test("edit protocol, quota and retry settings without an implicit provider reque
   await page.getByRole("button", { name: "翻译服务", exact: true }).click();
   await page.getByRole("button", { name: "添加服务" }).click();
   const editor = page.getByRole("dialog");
+  await editor.getByRole("button", { name: "关闭" }).click();
+  await expect(editor).toHaveCount(0);
+  await page.getByRole("button", { name: "添加服务" }).click();
+  const protocol = editor.getByLabel("接口类型");
+  const effort = editor.getByLabel("推理强度");
+  for (const id of ["deepl", "qwen_mt", "azure_mt", "tencent_mt", "google", "bing"]) {
+    await protocol.selectOption(id);
+    await expect(effort).toHaveCount(0);
+  }
+  await protocol.selectOption("azure_openai");
+  await effort.selectOption("medium");
+  await protocol.selectOption("anthropic");
+  await expect(effort).toHaveValue("");
+  await effort.selectOption("xhigh");
+  await protocol.selectOption("openai_compatible");
+  const preset = editor.getByLabel("服务预设");
+  for (const id of await preset
+    .locator("option")
+    .evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value))) {
+    await preset.selectOption(id);
+    await effort.selectOption("low");
+  }
+  await preset.selectOption("deepseek");
+  await editor.getByLabel("思考模式").selectOption("disabled");
+  await expect(effort).toHaveCount(0);
+  await preset.selectOption("openai");
+  await expect(editor.getByText("模型版本")).toHaveCount(0);
+  await expect(editor.getByLabel("推理强度")).toHaveValue("");
+  await editor.getByLabel("服务预设").selectOption("");
   await editor.getByLabel("服务名称").fill("test-advanced");
+  await editor.getByLabel("端点地址").fill(endpoint);
+  await editor.locator("[name=model]").fill("test");
+  await editor.getByLabel("推理强度").selectOption("medium");
+  const key = editor.locator('[name="key"]');
+  await expect(editor).not.toContainText("环境变量");
+  await expect(editor.getByText("密钥将以明文保存在服务端配置文件中。")).toBeVisible();
+  await expect(key).toHaveAttribute("type", "password");
+  await key.fill("sk-test-123");
+  await page.mouse.click(3, 3);
+  await page.keyboard.press("Escape");
+  await expect(key).toHaveValue("sk-test-123");
+  await editor.getByRole("button", { name: "保存" }).click();
+  await expect(editor).toHaveCount(0);
+  const row = page.locator(".provider-row").filter({ hasText: "test-advanced" });
+  await row.getByRole("button", { name: "编辑" }).click();
+  await expect(editor.getByLabel("推理强度")).toHaveValue("medium");
   await editor.getByLabel("服务预设").selectOption("deepseek");
   await editor.getByLabel("端点地址").fill(endpoint);
-  await editor.locator('[name="key"]').fill("");
   await editor.getByLabel("思考模式").selectOption("enabled");
   await editor.getByLabel("推理强度").selectOption("high");
   await editor.getByText("重试、配额与模型参数").click();
@@ -387,7 +431,6 @@ test("edit protocol, quota and retry settings without an implicit provider reque
   await editor.getByLabel("端点支持时使用 HTTP/2").uncheck();
   await editor.getByRole("button", { name: "保存" }).click();
   await expect(editor).toHaveCount(0);
-  const row = page.locator(".provider-row").filter({ hasText: "test-advanced" });
   await row.getByRole("button", { name: "编辑" }).click();
   await expect(editor.getByLabel("思考模式")).toHaveValue("enabled");
   await editor.getByText("重试、配额与模型参数").click();
@@ -398,7 +441,9 @@ test("edit protocol, quota and retry settings without an implicit provider reque
   await editor.getByRole("button", { name: "保存" }).click();
   await expect(editor).toHaveCount(0);
   const profiles = await (await request.get("/tools/pdf/api/v1/profiles")).json();
+  expect(JSON.stringify(profiles)).not.toContain("sk-test-123");
   expect(profiles["test-advanced"]).toMatchObject({
+    has_api_key: true,
     quota_group: "qa",
     retry_limit: 0,
     retry_budget_sec: 15,
